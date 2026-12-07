@@ -34,10 +34,16 @@
     </div>
 
     <!-- Scrollable notification list -->
-    <div v-else class="max-h-80 space-y-2 overflow-y-auto pr-1" aria-label="Notifications">
+    <div
+      v-else
+      ref="notificationsContainer"
+      class="max-h-80 space-y-2 overflow-y-auto pr-1"
+      aria-label="Notifications"
+    >
       <article
         v-for="notification in notifications"
         :key="notification.id"
+        :data-notification-id="notification.id"
         class="rounded-lg border border-gray-200 transition hover:bg-gray-50 dark:hover:bg-gray-800"
         :class="{ 'bg-gray-50 dark:bg-gray-800/50': !notification.is_read }"
       >
@@ -112,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import mqtt from 'mqtt'
 import type { MqttClient } from 'mqtt'
@@ -151,6 +157,8 @@ const errorMessage = ref<string | null>(null)
 const mqttConnected = ref(false)
 const updatingNotificationIds = ref(new Set<number>())
 
+const notificationsContainer = ref<HTMLElement | null>(null)
+
 /**
  * Local count avoids emitting a value based on a potentially stale prop.
  */
@@ -176,9 +184,15 @@ watch(
 
 watch(
   () => props.isDropdownOpen,
-  (isDropdownOpen) => {
+  async (isDropdownOpen) => {
     if (isDropdownOpen) {
-      void fetchNotifications()
+      await fetchNotifications()
+      await nextTick()
+
+      notificationsContainer.value?.scrollTo({
+        top: 0,
+        behavior: 'instant',
+      })
     } else {
       pageNumber.value = 1
     }
@@ -419,17 +433,43 @@ function disconnectFromNotifications(): void {
 }
 
 /**
- * Fetches the next page of notifications.
+ * Fetches the next page of notifications and scrolls to its first notification.
  */
 async function fetchNextPage(): Promise<void> {
   if (isLoading.value || notifications.value.length >= totalNotifications.value) {
     return
   }
 
+  const previousNotificationIds = new Set(
+    notifications.value.map((notification) => notification.id),
+  )
+
   const nextPage = pageNumber.value + 1
 
+  const previousNotificationCount = notifications.value.length
+
   await fetchNotifications(nextPage)
+
+  if (notifications.value.length === previousNotificationCount) {
+    return
+  }
+
   pageNumber.value = nextPage
+
+  const nextNotification = notifications.value.find(
+    (notification) => !previousNotificationIds.has(notification.id),
+  )
+
+  if (nextNotification) {
+    await nextTick()
+
+    notificationsContainer.value
+      ?.querySelector(`[data-notification-id="${nextNotification.id}"]`)
+      ?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+  }
 }
 
 /**

@@ -225,6 +225,10 @@ function mountComponent(unreadCount = 0) {
 }
 
 describe('NotificationContent', () => {
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value: vi.fn<(arg?: ScrollIntoViewOptions) => void>(),
+  })
   beforeEach(() => {
     vi.clearAllMocks()
 
@@ -422,6 +426,32 @@ describe('NotificationContent', () => {
       expect(mocks.listNotifications).not.toHaveBeenCalled()
 
       wrapper.unmount()
+    })
+    it('scrolls to the top when the dropdown opens', async () => {
+      Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+        configurable: true,
+        value: vi.fn<(arg?: ScrollToOptions) => void>(),
+      })
+
+      const scrollTo = vi.spyOn(HTMLElement.prototype, 'scrollTo')
+
+      mocks.listNotifications.mockResolvedValue(
+        createApiResponse([createNotification({ id: 1, title: 'Test notification' })], 1),
+      )
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+      await wrapper.setProps({ isDropdownOpen: true })
+      await flushPromises()
+
+      expect(scrollTo).toHaveBeenCalledWith({
+        top: 0,
+        behavior: 'instant',
+      })
+
+      wrapper.unmount()
+      scrollTo.mockRestore()
     })
   })
   describe('API errors and retry', () => {
@@ -1155,6 +1185,44 @@ describe('NotificationContent', () => {
       expect(wrapper.findAll('article')).toHaveLength(26)
       expect(wrapper.text()).toContain('Newest notification')
       expect(wrapper.text()).toContain('Notification 25')
+
+      wrapper.unmount()
+    })
+    it('scrolls to the first notification on the next page', async () => {
+      const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      const firstNextPageNotification = wrapper.find('[data-notification-id="21"]')
+      expect(firstNextPageNotification.exists()).toBe(false)
+
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      expect(showMoreButton).toBeDefined()
+
+      await showMoreButton!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-notification-id="21"]').exists()).toBe(true)
+
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'start',
+      })
 
       wrapper.unmount()
     })
