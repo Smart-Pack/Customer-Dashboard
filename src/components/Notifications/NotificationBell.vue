@@ -4,7 +4,7 @@
     <button
       data-testid="notification-toggle"
       type="button"
-      class="secondary-text flex flex-col items-center justify-center"
+      class="secondary-text relative flex flex-col items-center justify-center"
       aria-haspopup="true"
       :aria-expanded="isDropdownOpen"
       aria-controls="notification-dropdown"
@@ -16,7 +16,17 @@
       @click="toggleDropdown"
     >
       <BellIcon v-if="isSubscribed" class="w-6 h-6 lg:w-8 lg:h-8 field-icon cursor-pointer" />
+
       <BellSlashIcon v-else class="w-6 h-6 lg:w-8 lg:h-8 field-icon cursor-pointer" />
+
+      <!-- Unread Notification badge -->
+      <div
+        v-if="unreadNotifications > 0"
+        data-testid="unread-notification-badge"
+        class="absolute -top-1 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-bold text-white"
+      >
+        {{ unreadNotifications > 99 ? '99+' : unreadNotifications }}
+      </div>
     </button>
 
     <!-- Notification dropdown -->
@@ -27,11 +37,9 @@
       role="region"
       aria-label="Notifications"
     >
+      <!-- Header -->
       <div class="flex justify-between items-center mb-2">
-        <h2 class="primary-text text-sm font-semibold">
-          Notifications
-          <span v-if="unreadNotifications > 0"> ({{ unreadNotifications }}) </span>
-        </h2>
+        <h2 class="primary-text text-sm font-semibold">Notifications</h2>
 
         <RouterLink
           :to="{
@@ -79,6 +87,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { App } from '@capacitor/app'
 
+import { notifications as notificationsApi } from '@/api/modules'
 import BellIcon from '@/components/Icons/BellIcon.vue'
 import CogIcon from '@/components/Icons/CogIcon.vue'
 import BellSlashIcon from '@/components/Icons/BellSlashIcon.vue'
@@ -163,6 +172,23 @@ async function isNotificationEnabled(): Promise<boolean> {
  */
 function toggleDropdown(): void {
   isDropdownOpen.value = !isDropdownOpen.value
+}
+
+/**
+ * Fetches the unread notification count from the REST API.
+ */
+async function fetchUnreadNotificationCount(): Promise<void> {
+  try {
+    const response = await notificationsApi.listWithCache({
+      is_dismissed: false,
+      is_read: false,
+      page_size: 1,
+    })
+
+    unreadNotifications.value = response.count
+  } catch (error: unknown) {
+    $notifyError(error instanceof Error ? error.message : 'Unable to load notifications.')
+  }
 }
 
 /**
@@ -307,12 +333,14 @@ function handleFCMNotification(notification: unknown): void {
 }
 
 /**
- * Initializes notification status, registers document event listeners,
- * sets up native FCM notification listeners, and monitors app state changes
- * to refresh notification status when the app returns to the foreground.
+ * Initializes notification status, fetches the unread notification count,
+ * registers document event listeners, sets up native FCM notification listeners,
+ * and monitors app state changes to refresh notification status when the app
+ * returns to the foreground.
  */
 onMounted(async () => {
   void refreshSubscriptionStatus()
+  void fetchUnreadNotificationCount()
 
   document.addEventListener('click', handleOutsideClick)
   document.addEventListener('keydown', handleKeydown)

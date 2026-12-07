@@ -1,6 +1,7 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { notifications as notificationsApi } from '@/api/modules'
 import BellIcon from '@/components/Icons/BellIcon.vue'
 import BellSlashIcon from '@/components/Icons/BellSlashIcon.vue'
 import NotificationBell from '@/components/Notifications/NotificationBell.vue'
@@ -22,6 +23,11 @@ vi.mock('@/composables/useGlobals', () => ({
     $notifySuccess: notifySuccess,
     $notifyError: notifyError,
   }),
+}))
+vi.mock('@/api/modules', () => ({
+  notifications: {
+    listWithCache: vi.fn<typeof notificationsApi.listWithCache>(),
+  },
 }))
 vi.mock('@/components/Notifications/NotificationContent.vue', () => ({
   default: {
@@ -52,6 +58,7 @@ vi.mock('@/services/pushNotifications', () => ({
 const TOGGLE = '[data-testid="notification-toggle"]'
 const ACTION = '[data-testid="notification-action"]'
 const DROPDOWN = '#notification-dropdown'
+const BADGE = '[data-testid="unread-notification-badge"]'
 
 function mountComponent() {
   return mount(NotificationBell, {
@@ -85,6 +92,12 @@ describe('NotificationBell', () => {
     vi.mocked(subscribeToPushNotifications).mockResolvedValue(undefined)
     vi.mocked(unsubscribeFromPushNotifications).mockResolvedValue(undefined)
     vi.mocked(syncPushSubscription).mockResolvedValue(undefined)
+    vi.mocked(notificationsApi.listWithCache).mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    } as Awaited<ReturnType<typeof notificationsApi.listWithCache>>)
   })
 
   afterEach(() => {
@@ -126,7 +139,65 @@ describe('NotificationBell', () => {
       )
     })
   })
+  describe('unread notification badge', () => {
+    it('does not display the badge when there are no unread notifications', async () => {
+      vi.mocked(notificationsApi.listWithCache).mockResolvedValueOnce({
+        count: 0,
+        next: null,
+        previous: null,
+        results: [],
+      } as Awaited<ReturnType<typeof notificationsApi.listWithCache>>)
 
+      const mounted = await mountAndSettle()
+
+      expect(mounted.find(BADGE).exists()).toBe(false)
+    })
+
+    it('displays the unread notification count', async () => {
+      vi.mocked(notificationsApi.listWithCache).mockResolvedValueOnce({
+        count: 12,
+        next: null,
+        previous: null,
+        results: [],
+      } as Awaited<ReturnType<typeof notificationsApi.listWithCache>>)
+
+      const mounted = await mountAndSettle()
+
+      expect(mounted.get(BADGE).text()).toBe('12')
+    })
+
+    it('displays 99+ when unread notifications exceed 99', async () => {
+      vi.mocked(notificationsApi.listWithCache).mockResolvedValueOnce({
+        count: 120,
+        next: null,
+        previous: null,
+        results: [],
+      } as Awaited<ReturnType<typeof notificationsApi.listWithCache>>)
+
+      const mounted = await mountAndSettle()
+
+      expect(mounted.get(BADGE).text()).toBe('99+')
+    })
+
+    it('fetches only unread and undismissed notifications', async () => {
+      await mountAndSettle()
+
+      expect(notificationsApi.listWithCache).toHaveBeenCalledExactlyOnceWith({
+        is_dismissed: false,
+        is_read: false,
+        page_size: 1,
+      })
+    })
+
+    it('displays the error notification when fetching the unread count fails', async () => {
+      vi.mocked(notificationsApi.listWithCache).mockRejectedValueOnce(new Error('Network error'))
+
+      const mounted = await mountAndSettle()
+
+      expect(mounted.find(BADGE).exists()).toBe(false)
+      expect(notifyError).toHaveBeenCalledExactlyOnceWith('Network error')
+    })
+  })
   describe('refreshing subscription status on mount', () => {
     it('notifies with the name and message of a DOMException', async () => {
       vi.mocked(isSubscribedToPushNotifications).mockRejectedValue(
@@ -176,21 +247,6 @@ describe('NotificationBell', () => {
       expect(mounted.text()).toContain('Notifications')
       expect(mounted.find('[data-testid="notification-content"]').exists()).toBe(true)
       expect(mounted.get(ACTION).text()).toBe('Turn on notifications')
-    })
-
-    it('shows the unread count when notifications are unread', async () => {
-      const mounted = await openDropdown()
-
-      await mounted.get('[data-testid="emit-unread-count"]').trigger('click')
-
-      expect(mounted.get(`${DROPDOWN} h2`).text()).toContain('5')
-      expect(mounted.get('[data-testid="content-unread-count"]').text()).toBe('5')
-    })
-
-    it('does not display an unread count when there are no unread notifications', async () => {
-      const mounted = await openDropdown()
-
-      expect(mounted.get(`${DROPDOWN} h2`).text()).toBe('Notifications')
     })
 
     it('links to the notification tab of the profile page', async () => {
