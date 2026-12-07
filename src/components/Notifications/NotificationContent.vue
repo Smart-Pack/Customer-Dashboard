@@ -115,6 +115,7 @@ defineOptions({
 
 const props = defineProps<{
   unreadCount: number
+  isDropdownOpen: boolean
 }>()
 
 const emit = defineEmits<{
@@ -152,6 +153,15 @@ watch(
   () => props.unreadCount,
   (count) => {
     unreadCount.value = count
+  },
+)
+
+watch(
+  () => props.isDropdownOpen,
+  (isDropdownOpen) => {
+    if (isDropdownOpen) {
+      void fetchNotifications()
+    }
   },
 )
 

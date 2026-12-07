@@ -219,6 +219,7 @@ function mountComponent(unreadCount = 0) {
   return mount(NotificationContent, {
     props: {
       unreadCount,
+      isDropdownOpen: false,
     },
   })
 }
@@ -380,7 +381,47 @@ describe('NotificationContent', () => {
       wrapper.unmount()
     })
   })
+  describe('refreshing notifications when dropdown opens', () => {
+    it('fetches notifications when the dropdown opens', async () => {
+      const wrapper = mountComponent()
 
+      await flushPromises()
+
+      mocks.listNotifications.mockClear()
+
+      await wrapper.setProps({ isDropdownOpen: true })
+
+      await flushPromises()
+
+      expect(mocks.listNotifications).toHaveBeenCalledTimes(1)
+      expect(mocks.listNotifications).toHaveBeenCalledWith({
+        is_dismissed: false,
+        page_size: 20,
+      })
+
+      wrapper.unmount()
+    })
+
+    it('does not fetch notifications when the dropdown closes', async () => {
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      mocks.listNotifications.mockClear()
+
+      await wrapper.setProps({ isDropdownOpen: true })
+      await flushPromises()
+
+      mocks.listNotifications.mockClear()
+
+      await wrapper.setProps({ isDropdownOpen: false })
+      await flushPromises()
+
+      expect(mocks.listNotifications).not.toHaveBeenCalled()
+
+      wrapper.unmount()
+    })
+  })
   describe('API errors and retry', () => {
     it('displays an error when fetching notifications fails', async () => {
       mocks.listNotifications.mockRejectedValue(new Error('Network unavailable'))
