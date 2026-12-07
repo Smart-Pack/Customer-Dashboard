@@ -3,8 +3,10 @@ import apiClient from '@/api/client'
 import { NOTIFICATIONS } from '@/api/endpoints'
 import { fetchPaginatedWithCache, repositories } from '@/services/database'
 import type { ItemNotFoundError } from '@/api/types'
-import { edit, getById, list, listWithCache } from '../modules/notifications'
+import { edit, getById, list, listWithCache, markRead } from '../modules/notifications'
+
 import type {
+  BulkReadNotificationsResponse,
   Notification,
   NotificationListResult,
   NotificationQueryParams,
@@ -15,6 +17,7 @@ vi.mock('@/api/client', () => ({
   default: {
     get: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
     patch: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+    post: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
   },
 }))
 
@@ -55,6 +58,11 @@ const mockPaginatedResponse: NotificationListResult = {
   next: null,
   previous: null,
   results: [mockNotification],
+}
+
+const mockBulkReadResponse: BulkReadNotificationsResponse = {
+  detail: 'Notifications successfully marked as read.',
+  updated_count: 3,
 }
 
 const createApiError = (status: number): ItemNotFoundError =>
@@ -288,6 +296,45 @@ describe('notifications API', () => {
       vi.mocked(apiClient.patch).mockRejectedValueOnce(error)
 
       await expect(edit(1, { read_at: null })).rejects.toBe(error)
+    })
+  })
+  describe('markRead', () => {
+    it('marks notifications as read up to the specified notification ID', async () => {
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
+        data: mockBulkReadResponse,
+      })
+
+      const latestNotificationId = 103
+
+      const result = await markRead(latestNotificationId)
+
+      expect(apiClient.post).toHaveBeenCalledWith(NOTIFICATIONS.MARK_READ, {
+        latest_notification_id: latestNotificationId,
+      })
+
+      expect(result).toEqual(mockBulkReadResponse)
+    })
+
+    it('returns zero when no unread notifications match', async () => {
+      const response: BulkReadNotificationsResponse = {
+        detail: 'Notifications successfully marked as read.',
+        updated_count: 0,
+      }
+
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
+        data: response,
+      })
+
+      const result = await markRead(103)
+
+      expect(result.updated_count).toBe(0)
+    })
+
+    it('propagates errors when the request fails', async () => {
+      const error = new Error('Network error')
+      vi.mocked(apiClient.post).mockRejectedValueOnce(error)
+
+      await expect(markRead(103)).rejects.toThrow('Network error')
     })
   })
 })

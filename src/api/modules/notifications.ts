@@ -40,6 +40,10 @@ export interface UpdateNotificationPayload {
   dismissed_at?: string | null
 }
 
+export interface BulkReadNotificationsResponse {
+  detail: string
+  updated_count: number
+}
 /**
  * Fetches a paginated list of notifications available to the authenticated user.
  *
@@ -106,6 +110,22 @@ export const edit = async (
 
     throw axiosError
   }
+}
+
+/**
+ * Bulk marks notifications as read up to and including the specified notification ID.
+ *
+ * @param latestNotificationId - The ID of the latest notification seen.
+ * @returns A promise resolving with the number of notifications updated.
+ */
+export const markRead = async (
+  latestNotificationId: number,
+): Promise<BulkReadNotificationsResponse> => {
+  const response = await apiClient.post<BulkReadNotificationsResponse>(NOTIFICATIONS.MARK_READ, {
+    latest_notification_id: latestNotificationId,
+  })
+
+  return response.data
 }
 
 /**
