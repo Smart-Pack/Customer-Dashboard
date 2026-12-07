@@ -91,6 +91,22 @@
           </div>
         </div>
       </article>
+      <!-- Show more notifications -->
+      <button
+        v-if="pageNumber < Math.ceil(totalNotifications / 20)"
+        type="button"
+        class="form-submit w-full text-sm py-2 px-3 mt-2"
+        :disabled="isLoading"
+        :aria-busy="isLoading"
+        @click.stop="fetchNextPage"
+      >
+        <div v-if="isLoading" class="flex justify-center items-center">
+          <span>Please wait...</span>
+          <span class="ml-4 submit-spinner" aria-hidden="true"></span>
+        </div>
+
+        <span v-else>Show more</span>
+      </button>
     </div>
   </div>
 </template>
@@ -128,6 +144,8 @@ const mqttStore = useMqttStore()
 const { $notifyError } = useGlobals()
 
 const notifications = ref<Notification[]>([])
+const totalNotifications = ref(0)
+const pageNumber = ref(1)
 const isLoading = ref(false)
 const errorMessage = ref<string | null>(null)
 const mqttConnected = ref(false)
@@ -161,6 +179,8 @@ watch(
   (isDropdownOpen) => {
     if (isDropdownOpen) {
       void fetchNotifications()
+    } else {
+      pageNumber.value = 1
     }
   },
 )
@@ -241,7 +261,11 @@ function handleMqttMessage(payload: Uint8Array): void {
     }
 
     notifications.value.unshift(notification)
-    notifications.value = notifications.value.slice(0, 20)
+
+    if (pageNumber.value === 1) {
+      notifications.value = notifications.value.slice(0, 20)
+    }
+    totalNotifications.value += 1
 
     if (!notification.is_read) {
       mqttUnreadIds.add(notification.id)
@@ -395,12 +419,28 @@ function disconnectFromNotifications(): void {
 }
 
 /**
+ * Fetches the next page of notifications.
+ */
+async function fetchNextPage(): Promise<void> {
+  if (isLoading.value || notifications.value.length >= totalNotifications.value) {
+    return
+  }
+
+  const nextPage = pageNumber.value + 1
+
+  await fetchNotifications(nextPage)
+  pageNumber.value = nextPage
+}
+
+/**
  * Fetches unread notifications from the REST API with local cache fallback.
  *
  * MQTT events received while this request is in progress are preserved,
  * even if they are not present in the API or cached response.
+ *
+ * @param page - The notification page to fetch. Defaults to 1.
  */
-async function fetchNotifications(): Promise<void> {
+async function fetchNotifications(page = 1): Promise<void> {
   if (fetchAttempt) {
     return fetchAttempt
   }
@@ -416,9 +456,12 @@ async function fetchNotifications(): Promise<void> {
       const response = await notificationsApi.listWithCache({
         is_dismissed: false,
         page_size: 20,
+        page,
       })
 
       if (isUnmounted) return
+
+      totalNotifications.value = response.count
 
       const apiNotifications = response.results
       const apiIds = new Set(apiNotifications.map((item) => item.id))
@@ -438,9 +481,16 @@ async function fetchNotifications(): Promise<void> {
         }
       }
 
-      notifications.value = [...mergedNotifications.values()]
-        .sort((a, b) => new Date(b.created).getTime() - new Date(a.created).getTime())
-        .slice(0, 20)
+      // Merge notifications and sort them by creation date, newest first.
+      notifications.value = [...mergedNotifications.values()].sort(
+        (a, b) => new Date(b.created).getTime() - new Date(a.created).getTime(),
+      )
+
+      // Limit the notification list to 20 items when fetching the first page.
+      // Subsequent pages retain previously loaded notifications.
+      if (page === 1) {
+        notifications.value = notifications.value.slice(0, 20)
+      }
 
       // Only add MQTT notifications that the API count does not include.
       for (const id of apiIds) {
@@ -510,6 +560,7 @@ async function dismissNotification(notification: Notification): Promise<void> {
     if (!notification.is_read || wasTrackedByMqtt) {
       updateUnreadCount(unreadCount.value - 1)
     }
+    totalNotifications.value = Math.max(0, totalNotifications.value - 1)
   } catch (error: unknown) {
     if (!isUnmounted) {
       $notifyError(error instanceof Error ? error.message : 'Unable to dismiss notification.')

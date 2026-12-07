@@ -319,6 +319,7 @@ describe('NotificationContent', () => {
       expect(mocks.listNotifications).toHaveBeenCalledWith({
         is_dismissed: false,
         page_size: 20,
+        page: 1,
       })
 
       expect(wrapper.text()).toContain('SmartPack SOS Alert')
@@ -397,6 +398,7 @@ describe('NotificationContent', () => {
       expect(mocks.listNotifications).toHaveBeenCalledWith({
         is_dismissed: false,
         page_size: 20,
+        page: 1,
       })
 
       wrapper.unmount()
@@ -771,7 +773,7 @@ describe('NotificationContent', () => {
       wrapper.unmount()
     })
 
-    it('limits the displayed notification list to 20 items', async () => {
+    it('limits the displayed notification list to 20 items on page 1', async () => {
       const notifications = Array.from({ length: 20 }, (_, index) =>
         createNotification({
           id: index + 1,
@@ -801,6 +803,54 @@ describe('NotificationContent', () => {
 
       expect(titles).toContain('Newest notification')
       expect(titles).not.toContain('Notification 20')
+
+      wrapper.unmount()
+    })
+    it('preserves loaded notifications when a new MQTT notification arrives on page 2', async () => {
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+      await connectMqtt()
+
+      // Load the second page.
+      await wrapper.vm.$nextTick()
+
+      // Invoke the next-page action through the Show more button.
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      expect(showMoreButton).toBeDefined()
+
+      await showMoreButton!.trigger('click')
+
+      await flushPromises()
+
+      expect(wrapper.findAll('article')).toHaveLength(25)
+
+      // Receive a new notification over MQTT.
+      await publishNotification(
+        createNotification({
+          id: 100,
+          title: 'Newest notification',
+          created: '2026-10-27T12:00:00Z',
+        }),
+      )
+
+      expect(wrapper.findAll('article')).toHaveLength(26)
+      expect(wrapper.text()).toContain('Newest notification')
+      expect(wrapper.text()).toContain('Notification 25')
 
       wrapper.unmount()
     })
@@ -975,6 +1025,136 @@ describe('NotificationContent', () => {
       const countEvents = wrapper.emitted('unread-count-change') ?? []
 
       expect(countEvents.every(([count]) => Number(count) >= 0)).toBe(true)
+
+      wrapper.unmount()
+    })
+  })
+  describe('fetching the next page of notifications', () => {
+    it('fetches the next page of notifications', async () => {
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      expect(showMoreButton).toBeDefined()
+
+      await showMoreButton!.trigger('click')
+      await flushPromises()
+
+      expect(mocks.listNotifications).toHaveBeenNthCalledWith(2, {
+        is_dismissed: false,
+        page_size: 20,
+        page: 2,
+      })
+
+      expect(wrapper.findAll('article')).toHaveLength(25)
+
+      wrapper.unmount()
+    })
+
+    it('preserves previously loaded notifications when fetching the next page', async () => {
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      await showMoreButton!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('Notification 1')
+      expect(wrapper.text()).toContain('Notification 20')
+      expect(wrapper.text()).toContain('Notification 21')
+      expect(wrapper.text()).toContain('Notification 25')
+
+      wrapper.unmount()
+    })
+
+    it('does not fetch the next page when all notifications have been loaded', async () => {
+      const notifications = Array.from({ length: 20 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications.mockResolvedValue(createApiResponse(notifications, 20))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      expect(wrapper.findAll('button').some((button) => button.text() === 'Show more')).toBe(false)
+
+      expect(mocks.listNotifications).toHaveBeenCalledTimes(1)
+
+      wrapper.unmount()
+    })
+
+    it('preserves loaded notifications when a new MQTT notification arrives on page 2', async () => {
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+      await connectMqtt()
+
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      await showMoreButton!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.findAll('article')).toHaveLength(25)
+
+      await publishNotification(
+        createNotification({
+          id: 100,
+          title: 'Newest notification',
+          created: '2026-10-27T12:00:00Z',
+        }),
+      )
+
+      expect(wrapper.findAll('article')).toHaveLength(26)
+      expect(wrapper.text()).toContain('Newest notification')
+      expect(wrapper.text()).toContain('Notification 25')
 
       wrapper.unmount()
     })
