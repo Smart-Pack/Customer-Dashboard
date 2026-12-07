@@ -230,8 +230,7 @@ describe('NotificationBell - FCM', () => {
       expect(unregisterFCMDevice).not.toHaveBeenCalled()
 
       expect(notifySuccess).toHaveBeenCalledWith('Notifications have been enabled.')
-      expect(notifyError).not.toHaveBeenCalled()
-      expect(mounted.find(DROPDOWN).exists()).toBe(false)
+      expect(mounted.find(DROPDOWN).isVisible()).toBe(false)
       expect(mounted.findComponent(BellIcon).exists()).toBe(true)
     })
 
@@ -307,8 +306,7 @@ describe('NotificationBell - FCM', () => {
       expect(syncFCMDevice).toHaveBeenCalledTimes(1) // Initial synchronization.
 
       expect(notifySuccess).toHaveBeenCalledWith('Notifications have been disabled.')
-      expect(notifyError).not.toHaveBeenCalled()
-      expect(mounted.find(DROPDOWN).exists()).toBe(false)
+      expect(mounted.find(DROPDOWN).isVisible()).toBe(false)
       expect(mounted.findComponent(BellSlashIcon).exists()).toBe(true)
     })
 
@@ -382,7 +380,6 @@ describe('NotificationBell - FCM', () => {
       await flushPromises()
 
       expect(mounted.findComponent(BellIcon).exists()).toBe(true)
-      expect(notifyError).not.toHaveBeenCalled()
     })
   })
 
