@@ -2,6 +2,9 @@
 import { defineStore } from 'pinia'
 import { mqtt } from '@/api/modules'
 import type { MQTTConfig } from '@/api/modules/mqtt'
+import { repositories } from '@/services/database'
+import { Capacitor } from '@capacitor/core'
+import { isAxiosError } from 'axios'
 
 /**
  * MQTT store.
@@ -51,10 +54,14 @@ export const useMqttStore = defineStore('mqtt', {
 
   actions: {
     /**
-     * Fetch MQTT configuration from the backend.
+     * Fetches the MQTT broker configuration from the API.
      *
-     * Returns the cached configuration when available unless
-     * a fresh configuration is explicitly requested.
+     * On success, updates the store and asynchronously caches the
+     * configuration on native platforms.
+     *
+     * If the API request fails due to a network error, preserves the
+     * existing configuration or falls back to the locally cached
+     * configuration on native platforms.
      *
      * @param force - Whether to fetch the configuration again.
      * @returns A promise resolving with the MQTT configuration.
@@ -68,10 +75,42 @@ export const useMqttStore = defineStore('mqtt', {
       this.error = null
 
       try {
-        this.config = await mqtt.getConfig()
-        return this.config
+        const config = await mqtt.getConfig()
+
+        this.config = config
+
+        // Cache the configuration on native platforms without blocking the API response.
+        if (Capacitor.isNativePlatform()) {
+          void repositories.mqttConfig.save(config).catch(() => {})
+        }
+
+        return config
       } catch (error: unknown) {
+        // Only fall back to cached data for network errors.
+        if (isAxiosError(error) && !error.response) {
+          // Preserve the existing configuration if already loaded.
+          if (this.config) {
+            return this.config
+          }
+
+          // Fall back to SQLite only on native platforms.
+          if (Capacitor.isNativePlatform()) {
+            try {
+              const cachedConfig = await repositories.mqttConfig.get()
+
+              if (cachedConfig) {
+                this.config = cachedConfig
+                return cachedConfig
+              }
+            } catch {
+              // Continue with the original API error.
+            }
+          }
+        }
+
+        this.config = null
         this.error = 'Failed to load MQTT configuration.'
+
         throw error
       } finally {
         this.isLoading = false
