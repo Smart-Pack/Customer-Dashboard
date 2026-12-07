@@ -129,8 +129,8 @@ export const markRead = async (
 }
 
 /**
- * Fetches paginated notifications from the API and replaces the local notification cache
- * with the successfully retrieved results.
+ * Fetches paginated notifications from the API and saves the successfully
+ * retrieved results to the local notification cache.
  *
  * Falls back to locally cached, filtered, and paginated notifications when
  * the native application cannot reach the API.
@@ -144,7 +144,7 @@ export const listWithCache = async (
   return fetchPaginatedWithCache({
     fetcher: (query: NotificationQueryParams) => list(query),
     params,
-    save: (data: Notification[]) => repositories.notifications.replaceList(data),
+    save: (data: Notification[]) => repositories.notifications.saveList(data),
     getCached: (query: NotificationQueryParams) => repositories.notifications.getPaginated(query),
   })
 }

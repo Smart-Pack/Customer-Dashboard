@@ -31,7 +31,7 @@ vi.mock('@/services/database', async (importOriginal) => {
       ...actual.repositories,
       notifications: {
         ...actual.repositories.notifications,
-        replaceList: vi.fn<typeof actual.repositories.notifications.replaceList>(),
+        saveList: vi.fn<typeof actual.repositories.notifications.saveList>(),
         getPaginated: vi.fn<typeof actual.repositories.notifications.getPaginated>(),
       },
     },
@@ -159,7 +159,7 @@ describe('notifications API', () => {
       expect(apiClient.get).toHaveBeenCalledWith(NOTIFICATIONS.collectionWithQuery(params))
     })
 
-    it('passes fetched notifications to the repository replaceList function', async () => {
+    it('passes fetched notifications to the repository saveList function', async () => {
       vi.mocked(fetchPaginatedWithCache).mockImplementationOnce(async ({ save }) => {
         await save([mockNotification])
         return result
@@ -167,7 +167,7 @@ describe('notifications API', () => {
 
       await listWithCache(params)
 
-      expect(repositories.notifications.replaceList).toHaveBeenCalledExactlyOnceWith([
+      expect(repositories.notifications.saveList).toHaveBeenCalledExactlyOnceWith([
         mockNotification,
       ])
     })
