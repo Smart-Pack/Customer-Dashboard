@@ -145,6 +145,7 @@ The notifications module manages notifications available to the authenticated us
 | `getById({ id })`   | Retrieves an individual notification using its ID.                                                                                                             |
 | `edit(id, payload)` | Updates a notification's read or dismissed timestamp.                                                                                                          |
 | `markRead(latestNotificationId)` | Marks all notifications as read up to and including the specified notification ID. Returns the number of notifications updated. |
+| `markReadUpToIdWithCache(latestNotificationId)` | Marks notifications as read through the API and updates the local cache on mobile. Falls back to the local cache when the API is unavailable on mobile. |
 
 ### 8. Push Subscriptions (`pushSubscriptions`)
 

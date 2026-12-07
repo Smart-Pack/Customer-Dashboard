@@ -3,7 +3,15 @@ import apiClient from '@/api/client'
 import { NOTIFICATIONS } from '@/api/endpoints'
 import { fetchPaginatedWithCache, repositories } from '@/services/database'
 import type { ItemNotFoundError } from '@/api/types'
-import { edit, getById, list, listWithCache, markRead } from '../modules/notifications'
+import { isMobile } from '@/utils/platform'
+import {
+  edit,
+  getById,
+  list,
+  listWithCache,
+  markRead,
+  markReadUpToIdWithCache,
+} from '../modules/notifications'
 
 import type {
   BulkReadNotificationsResponse,
@@ -33,10 +41,14 @@ vi.mock('@/services/database', async (importOriginal) => {
         ...actual.repositories.notifications,
         saveList: vi.fn<typeof actual.repositories.notifications.saveList>(),
         getPaginated: vi.fn<typeof actual.repositories.notifications.getPaginated>(),
+        markReadUpToId: vi.fn<typeof actual.repositories.notifications.markReadUpToId>(),
       },
     },
   }
 })
+vi.mock('@/utils/platform', () => ({
+  isMobile: vi.fn<() => boolean>(),
+}))
 
 const mockNotification: Notification = {
   id: 1,
@@ -335,6 +347,96 @@ describe('notifications API', () => {
       vi.mocked(apiClient.post).mockRejectedValueOnce(error)
 
       await expect(markRead(103)).rejects.toThrow('Network error')
+    })
+  })
+  describe('markReadUpToIdWithCache', () => {
+    const latestNotificationId = 3
+
+    beforeEach(() => {
+      vi.mocked(isMobile).mockReturnValue(false)
+    })
+
+    it('marks notifications as read through the API on web', async () => {
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
+        data: mockBulkReadResponse,
+      })
+
+      const result = await markReadUpToIdWithCache(latestNotificationId)
+
+      expect(apiClient.post).toHaveBeenCalledWith(NOTIFICATIONS.MARK_READ, {
+        latest_notification_id: latestNotificationId,
+      })
+      expect(repositories.notifications.markReadUpToId).not.toHaveBeenCalled()
+      expect(result).toEqual(mockBulkReadResponse)
+    })
+
+    it('updates the local cache when the API succeeds on mobile', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
+        data: mockBulkReadResponse,
+      })
+
+      const result = await markReadUpToIdWithCache(latestNotificationId)
+
+      expect(apiClient.post).toHaveBeenCalledWith(NOTIFICATIONS.MARK_READ, {
+        latest_notification_id: latestNotificationId,
+      })
+      expect(repositories.notifications.markReadUpToId).toHaveBeenCalledWith(latestNotificationId)
+      expect(result).toEqual(mockBulkReadResponse)
+    })
+
+    it('updates the local cache when the API request fails with a network error on mobile', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+
+      const networkError = Object.assign(new Error('Network Error'), {
+        isAxiosError: true,
+      })
+
+      vi.mocked(apiClient.post).mockRejectedValueOnce(networkError)
+
+      const result = await markReadUpToIdWithCache(latestNotificationId)
+
+      expect(repositories.notifications.markReadUpToId).toHaveBeenCalledWith(latestNotificationId)
+      expect(result).toBeUndefined()
+    })
+
+    it('does not update the local cache when the API returns a server error', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+
+      const error = createApiError(500)
+      vi.mocked(apiClient.post).mockRejectedValueOnce(error)
+
+      await expect(markReadUpToIdWithCache(latestNotificationId)).rejects.toBe(error)
+
+      expect(repositories.notifications.markReadUpToId).not.toHaveBeenCalled()
+    })
+
+    it('rethrows network errors on web without updating the local cache', async () => {
+      const networkError = Object.assign(new Error('Network Error'), {
+        isAxiosError: true,
+      })
+
+      vi.mocked(apiClient.post).mockRejectedValueOnce(networkError)
+
+      await expect(markReadUpToIdWithCache(latestNotificationId)).rejects.toBe(networkError)
+
+      expect(repositories.notifications.markReadUpToId).not.toHaveBeenCalled()
+    })
+
+    it('rethrows errors when updating the local cache fails', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+
+      const cacheError = new Error('SQLite update failed')
+
+      vi.mocked(apiClient.post).mockRejectedValueOnce(
+        Object.assign(new Error('Network Error'), {
+          isAxiosError: true,
+        }),
+      )
+
+      vi.mocked(repositories.notifications.markReadUpToId).mockRejectedValueOnce(cacheError)
+
+      await expect(markReadUpToIdWithCache(latestNotificationId)).rejects.toBe(cacheError)
     })
   })
 })

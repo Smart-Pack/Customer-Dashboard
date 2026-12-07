@@ -1,7 +1,9 @@
+import { isAxiosError } from 'axios'
 import apiClient from '@/api/client'
 import { NOTIFICATIONS } from '../endpoints'
 import type { PaginatedResponse, PaginationQueryParams, ItemNotFoundError } from '@/api/types'
 import { fetchPaginatedWithCache, repositories } from '@/services/database'
+import { isMobile } from '@/utils/platform'
 
 export interface Notification {
   id: number
@@ -147,4 +149,35 @@ export const listWithCache = async (
     save: (data: Notification[]) => repositories.notifications.saveList(data),
     getCached: (query: NotificationQueryParams) => repositories.notifications.getPaginated(query),
   })
+}
+
+/**
+ * Marks notifications as read through the REST API and updates the local
+ * notification cache on mobile platforms.
+ *
+ * Falls back to the local notification cache when the native application
+ * cannot reach the API.
+ *
+ * @param latestNotificationId - ID of the latest notification to mark as read.
+ * @returns The API response or the local cache update result.
+ */
+export const markReadUpToIdWithCache = async (
+  latestNotificationId: number,
+): Promise<BulkReadNotificationsResponse | void> => {
+  try {
+    const response = await markRead(latestNotificationId)
+
+    if (isMobile()) {
+      await repositories.notifications.markReadUpToId(latestNotificationId)
+    }
+
+    return response
+  } catch (error: unknown) {
+    if (isMobile() && isAxiosError(error) && !error.response) {
+      await repositories.notifications.markReadUpToId(latestNotificationId)
+      return
+    }
+
+    throw error
+  }
 }
