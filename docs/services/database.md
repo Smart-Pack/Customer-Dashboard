@@ -835,6 +835,7 @@ The service supports persistent storage of notifications received from the backe
 | `getAll(params)` | Retrieves cached notifications, optionally applying filters. |
 | `getPaginated(params)` | Retrieves and locally paginates cached notifications. |
 | `markAsRead(id)` | Marks a notification as read. |
+| `markReadUpToId(latestNotificationId)` | Marks all cached notifications as read up to and including the specified notification ID. |
 | `markAsUnread(id)` | Marks a notification as unread. |
 | `dismiss(id)` | Marks a notification as dismissed. |
 | `deleteById(id)` | Deletes a specific notification using its ID. |

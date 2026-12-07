@@ -10,6 +10,7 @@ import {
   getPaginated,
   markAsRead,
   markAsUnread,
+  markReadUpToId,
   dismiss,
   deleteById,
   clear,
@@ -586,7 +587,52 @@ describe('notifications repository', () => {
       )
     })
   })
+  // ---------------------------------------------------------
+  // Mark read up to ID
+  // ---------------------------------------------------------
 
+  describe('markReadUpToId', () => {
+    it('should mark cached notifications as read up to and including the specified ID', async () => {
+      await markReadUpToId(3)
+
+      expect(mocks.db.run).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('UPDATE cached_notifications'),
+        [expect.any(String), 3],
+        false,
+      )
+
+      const sql = mocks.db.run.mock.calls[0]?.[0]
+
+      expect(sql).toContain('SET is_read = 1')
+      expect(sql).toContain('read_at = COALESCE(read_at, ?)')
+      expect(sql).toContain('WHERE id <= ?')
+    })
+
+    it('should preserve existing read timestamps', async () => {
+      await markReadUpToId(3)
+
+      const sql = mocks.db.run.mock.calls[0]?.[0]
+
+      expect(sql).toContain('read_at = COALESCE(read_at, ?)')
+    })
+
+    it('should execute the update inside a transaction', async () => {
+      await markReadUpToId(3)
+
+      expect(mocks.db.beginTransaction).toHaveBeenCalledOnce()
+      expect(mocks.db.commitTransaction).toHaveBeenCalledOnce()
+      expect(mocks.db.rollbackTransaction).not.toHaveBeenCalled()
+    })
+
+    it('should roll back the transaction if the update fails', async () => {
+      mocks.db.run.mockRejectedValueOnce(new Error('Database update failed'))
+
+      await expect(markReadUpToId(3)).rejects.toThrow('Database update failed')
+
+      expect(mocks.db.rollbackTransaction).toHaveBeenCalledOnce()
+      expect(mocks.db.commitTransaction).not.toHaveBeenCalled()
+    })
+  })
   // ---------------------------------------------------------
   // Dismiss
   // ---------------------------------------------------------
