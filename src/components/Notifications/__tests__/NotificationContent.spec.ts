@@ -283,7 +283,7 @@ describe('NotificationContent', () => {
   })
 
   describe('initial loading', () => {
-    it('fetches unread, non-dismissed notifications on mount', async () => {
+    it('fetches non-dismissed notifications on mount', async () => {
       let resolveRequest!: (value: NotificationListResult) => void
 
       mocks.listNotifications.mockReturnValue(
@@ -303,7 +303,7 @@ describe('NotificationContent', () => {
       await flushPromises()
 
       expect(mocks.listNotifications).toHaveBeenCalledWith({
-        status: 'unread_not_dismissed',
+        is_dismissed: false,
         page_size: 20,
       })
 
@@ -317,8 +317,8 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      expect(wrapper.text()).toContain('No unread notifications.')
-      expect(wrapper.find('[aria-label="Unread notifications"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('No notifications.')
+      expect(wrapper.find('[aria-label="Notifications"]').exists()).toBe(false)
 
       wrapper.unmount()
     })
@@ -602,7 +602,7 @@ describe('NotificationContent', () => {
       wrapper.unmount()
     })
 
-    it('ignores notifications that are already read', async () => {
+    it('displays read notifications without changing the unread count', async () => {
       const wrapper = mountComponent()
 
       await flushPromises()
@@ -618,7 +618,7 @@ describe('NotificationContent', () => {
         }),
       )
 
-      expect(wrapper.text()).not.toContain('SmartPack SOS Alert')
+      expect(wrapper.text()).toContain('SmartPack SOS Alert')
 
       expect((wrapper.emitted('unread-count-change') ?? []).length).toBe(countBefore)
 
@@ -752,8 +752,8 @@ describe('NotificationContent', () => {
     })
   })
 
-  describe('marking notifications as read', () => {
-    it('marks a notification as read and removes it from the unread list', async () => {
+  describe('dismissing notifications', () => {
+    it('dismisses a notification and removes it from the list', async () => {
       const notification = createNotification()
 
       mocks.listNotifications.mockResolvedValue(createApiResponse([notification], 1))
@@ -762,44 +762,44 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      await wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]').trigger('click')
+      await wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]').trigger('click')
 
       await flushPromises()
 
       expect(mocks.editNotification).toHaveBeenCalledWith(
         notification.id,
         expect.objectContaining({
-          read_at: expect.any(String),
+          dismissed_at: expect.any(String),
         }),
       )
 
-      expect(wrapper.text()).toContain('No unread notifications.')
+      expect(wrapper.text()).toContain('No notifications.')
       expect(wrapper.emitted('unread-count-change')).toContainEqual([0])
 
       wrapper.unmount()
     })
 
-    it('shows an error if marking a notification as read fails', async () => {
+    it('shows an error if dismissing a notification fails', async () => {
       mocks.listNotifications.mockResolvedValue(createApiResponse([createNotification()], 1))
 
-      mocks.editNotification.mockRejectedValue(new Error('Unable to update notification'))
+      mocks.editNotification.mockRejectedValue(new Error('Unable to dismiss notification'))
 
       const wrapper = mountComponent(1)
 
       await flushPromises()
 
-      await wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]').trigger('click')
+      await wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]').trigger('click')
 
       await flushPromises()
 
-      expect(mocks.notifyError).toHaveBeenCalledWith('Unable to update notification')
+      expect(mocks.notifyError).toHaveBeenCalledWith('Unable to dismiss notification')
 
       expect(wrapper.text()).toContain('SmartPack SOS Alert')
 
       wrapper.unmount()
     })
 
-    it('does not show a mark-as-read button for a read notification', async () => {
+    it('shows the dismiss button for read notifications', async () => {
       mocks.listNotifications.mockResolvedValue(
         createApiResponse(
           [
@@ -816,12 +816,12 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      expect(wrapper.find('[aria-label="Mark SmartPack SOS Alert as read"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="Dismiss SmartPack SOS Alert"]').exists()).toBe(true)
 
       wrapper.unmount()
     })
 
-    it('prevents duplicate mark-as-read requests while an update is pending', async () => {
+    it('prevents duplicate dismiss requests while an update is pending', async () => {
       let resolveEdit!: (value: UpdatedNotification) => void
 
       mocks.listNotifications.mockResolvedValue(createApiResponse([createNotification()], 1))
@@ -836,20 +836,20 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      const button = wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]')
+      const button = wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]')
 
       await button.trigger('click')
 
       expect(mocks.editNotification).toHaveBeenCalledTimes(1)
 
       expect(
-        wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]').attributes('disabled'),
+        wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]').attributes('disabled'),
       ).toBeDefined()
 
       resolveEdit(
         createNotification({
-          is_read: true,
-          read_at: '2026-10-27T10:30:00Z',
+          is_dismissed: true,
+          dismissed_at: '2026-10-27T10:30:00Z',
         }) as UpdatedNotification,
       )
 
@@ -900,7 +900,7 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      await wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]').trigger('click')
+      await wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]').trigger('click')
 
       await flushPromises()
 
