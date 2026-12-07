@@ -295,6 +295,7 @@ async function connectToNotifications(): Promise<void> {
         reconnectPeriod: 3000,
         connectTimeout: 15000,
         clean: true,
+        resubscribe: false,
       })
 
       mqttClient = client
@@ -315,15 +316,16 @@ async function connectToNotifications(): Promise<void> {
             return
           }
 
-          const rejected = granted?.some((subscription) => subscription.qos === 128)
-
-          if (rejected || !granted?.length) {
-            mqttConnected.value = false
-            console.error('[MQTT] Broker rejected subscription:', topic)
+          if (!granted?.length || granted.some(({ qos }) => qos === 128)) {
+            console.error('[MQTT] Subscription was not confirmed:', {
+              topic,
+              granted,
+            })
             return
           }
 
           mqttConnected.value = true
+
           console.info('[MQTT] Subscribed to:', topic)
         })
       })
