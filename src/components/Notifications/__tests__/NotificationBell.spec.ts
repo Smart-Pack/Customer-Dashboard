@@ -110,7 +110,7 @@ describe('NotificationBell', () => {
       const mounted = await mountAndSettle()
 
       expect(mounted.find(TOGGLE).exists()).toBe(true)
-      expect(mounted.find(DROPDOWN).exists()).toBe(false)
+      expect(mounted.get(DROPDOWN).isVisible()).toBe(false)
       expect(mounted.get(TOGGLE).attributes('aria-expanded')).toBe('false')
     })
 
@@ -238,7 +238,7 @@ describe('NotificationBell', () => {
 
       await mounted.get(TOGGLE).trigger('click')
 
-      expect(mounted.find(DROPDOWN).exists()).toBe(false)
+      expect(mounted.get(DROPDOWN).isVisible()).toBe(false)
     })
 
     it('renders the notification content and push notification controls', async () => {
@@ -283,7 +283,7 @@ describe('NotificationBell', () => {
       document.body.click()
       await flushPromises()
 
-      expect(mounted.find(DROPDOWN).exists()).toBe(false)
+      expect(mounted.get(DROPDOWN).isVisible()).toBe(false)
     })
 
     it('stays open when clicking inside', async () => {
@@ -300,7 +300,7 @@ describe('NotificationBell', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
       await flushPromises()
 
-      expect(mounted.find(DROPDOWN).exists()).toBe(false)
+      expect(mounted.get(DROPDOWN).isVisible()).toBe(false)
     })
 
     it('stays open when another key is pressed', async () => {
@@ -340,7 +340,7 @@ describe('NotificationBell', () => {
       expect(unsubscribeFromPushNotifications).not.toHaveBeenCalled()
       expect(notifySuccess).toHaveBeenCalledWith('Notifications have been enabled.')
       expect(notifyError).not.toHaveBeenCalled()
-      expect(mounted.find(DROPDOWN).exists()).toBe(false)
+      expect(mounted.get(DROPDOWN).isVisible()).toBe(false)
       expect(mounted.findComponent(BellIcon).exists()).toBe(true)
     })
 
@@ -356,7 +356,7 @@ describe('NotificationBell', () => {
       expect(unsubscribeFromPushNotifications).toHaveBeenCalledTimes(1)
       expect(subscribeToPushNotifications).not.toHaveBeenCalled()
       expect(notifySuccess).toHaveBeenCalledWith('Notifications have been disabled.')
-      expect(mounted.find(DROPDOWN).exists()).toBe(false)
+      expect(mounted.get(DROPDOWN).isVisible()).toBe(false)
       expect(mounted.findComponent(BellSlashIcon).exists()).toBe(true)
     })
 
@@ -383,7 +383,7 @@ describe('NotificationBell', () => {
       await flushPromises()
 
       expect(notifySuccess).toHaveBeenCalledTimes(1)
-      expect(mounted.find(ACTION).exists()).toBe(false)
+      expect(mounted.get(ACTION).isVisible()).toBe(false)
     })
 
     it('reports an error when the notification state does not match the request', async () => {

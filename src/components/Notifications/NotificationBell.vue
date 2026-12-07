@@ -31,7 +31,7 @@
 
     <!-- Notification dropdown -->
     <div
-      v-if="isDropdownOpen"
+      v-show="isDropdownOpen"
       id="notification-dropdown"
       class="absolute top-[calc(100%+0.75rem)] right-0 z-50 w-72 card-base p-4 shadow-lg"
       role="region"
@@ -55,6 +55,7 @@
       <!-- Notification content -->
       <NotificationContent
         :unread-count="unreadNotifications"
+        :is-dropdown-open="isDropdownOpen"
         @unread-count-change="handleUnreadCountChange"
       />
 
