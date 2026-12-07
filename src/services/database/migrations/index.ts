@@ -2,6 +2,7 @@ import type { SQLiteDBConnection } from '@capacitor-community/sqlite'
 import { up as initialSchema } from './001_initial_schema'
 import { up as bluetoothSensorMeasurements } from './002_bluetooth_sensor_measurements'
 import { up as syncMetadata } from './003_sync_metadata'
+import { up as cachedMqttConfig } from './004_cached_mqtt_config'
 
 interface Migration {
   version: number
@@ -30,6 +31,11 @@ const MIGRATIONS: Migration[] = [
     version: 3,
     name: 'sync_metadata',
     up: syncMetadata,
+  },
+  {
+    version: 4,
+    name: 'cached_mqtt_config',
+    up: cachedMqttConfig,
   },
 ]
 

@@ -148,6 +148,7 @@ The initial schema includes the following tables:
 | `cached_notification_preferences`      | Stores notification delivery preferences.                                 |
 | `cached_admin_general_analysis`        | Stores cached administrative dashboard statistics.                        |
 | `sync_metadata` | Tracks synchronization status, last successful synchronization time, and errors for each cached module. |
+| `cached_mqtt_config` | Stores the MQTT broker configuration, including host, port, TLS settings, and authentication credentials, for offline access. |
 
 **Schema design considerations:**
 
@@ -172,6 +173,7 @@ The migration infrastructure consists of:
 - `001_initial_schema.ts`: Creates the initial database tables and indexes.
 - `002_bluetooth_sensor_measurements.ts`: Creates the Bluetooth sensor measurements table and its index.
 - `003_sync_metadata.ts`: Creates the module synchronization metadata table for tracking synchronization status, timestamps, and errors.
+- `004_cached_mqtt_config.ts`: Creates the cached MQTT configuration table for storing broker connection details and authentication credentials.
 - `index.ts`: Registers migrations, validates their versions, and executes pending migrations.
 
 **Migration strategy**
@@ -954,6 +956,59 @@ The repository provides operations for removing synchronization metadata:
 2. `clear()` removes all synchronization metadata records.
 
 These operations support targeted synchronization metadata cleanup and complete removal of locally maintained synchronization tracking information.
+
+### 4.6.11 MQTT Configuration Repository
+
+The MQTT Configuration repository is implemented in:
+
+`src/services/database/repositories/mqttConfig.ts`
+
+It provides an interface for storing and retrieving the MQTT broker configuration in the local SQLite database.
+
+The repository allows the application to access previously cached MQTT configuration when establishing broker connections, reducing the need to retrieve the configuration from the backend on every connection.
+
+**Available Operations**
+
+| Function | Description |
+|---|---|
+| `save(config)` | Saves or replaces the cached MQTT broker configuration within a database transaction. |
+| `get()` | Retrieves the cached MQTT broker configuration. Returns `null` when no configuration has been cached. |
+| `clear()` | Removes the cached MQTT broker configuration. |
+
+**Data Retrieval**
+
+The `get()` operation retrieves the MQTT broker configuration from the `cached_mqtt_config` table.
+
+It returns the broker configuration, including its host, port, TLS setting, username, and password.
+
+If no configuration is available in the local database, the operation returns `null`.
+
+**Data Handling**
+
+- **Broker host:** Stores the MQTT broker hostname.
+- **Broker port:** Stores the port used to establish the MQTT connection.
+- **TLS configuration:** Maintains whether TLS is enabled, represented as an SQLite integer (`0` or `1`).
+- **Authentication:** Stores the MQTT username and password.
+- **Cache tracking:** Maintains a `cached_at` timestamp indicating when the configuration was last saved locally.
+- **Single configuration:** Maintains one cached MQTT configuration per application installation.
+
+**Data Persistence**
+
+The `save()` operation replaces the previously cached MQTT configuration with the supplied configuration.
+
+The operation uses a database transaction to ensure that deleting the previous configuration and inserting the new configuration are completed together or rolled back if an error occurs.
+
+The repository maintains the broker connection details and authentication credentials required by the application.
+
+**Data Security**
+
+The MQTT configuration, including its authentication credentials, is stored in the encrypted SQLite database. This protects the cached broker configuration and credentials at rest.
+
+**Data Deletion**
+
+The `clear()` operation removes the cached MQTT broker configuration from the local database.
+
+This allows the application to discard previously stored connection settings when they are no longer required.
 
 ## 5. Cache Utilities
 

@@ -256,6 +256,21 @@ export const DATABASE_SCHEMA = [
       last_error TEXT
     );
   `,
+  // ---------------------------------------------------------
+  // Cached MQTT configuration
+  // ---------------------------------------------------------
+  `
+  CREATE TABLE IF NOT EXISTS cached_mqtt_config (
+    id INTEGER PRIMARY KEY NOT NULL DEFAULT 1,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    use_tls INTEGER NOT NULL DEFAULT 1,
+    username TEXT NOT NULL,
+    password TEXT NOT NULL,
+    cached_at TEXT NOT NULL,
+    CHECK (id = 1)
+  );
+`,
 
   // ---------------------------------------------------------
   // Indexes
