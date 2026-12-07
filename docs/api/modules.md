@@ -144,6 +144,7 @@ The notifications module manages notifications available to the authenticated us
 | `listWithCache(params?)` | Retrieves a paginated list of notifications with optional filtering by creation date, read status, dismissal status, notification type, status, or recipient. In mobile mode, successfully fetched notifications are saved to and update the local SQLite cache; if the API request fails, the method retrieves matching notifications from the local cache. |
 | `getById({ id })`   | Retrieves an individual notification using its ID.                                                                                                             |
 | `edit(id, payload)` | Updates a notification's read or dismissed timestamp.                                                                                                          |
+| `editWithCache(id, payload)` | Updates a notification through the API and saves it to the local cache on mobile. Falls back to updating the local cache when the API is unavailable on mobile. |
 | `markRead(latestNotificationId)` | Marks all notifications as read up to and including the specified notification ID. Returns the number of notifications updated. |
 | `markReadUpToIdWithCache(latestNotificationId)` | Marks notifications as read through the API and updates the local cache on mobile. Falls back to the local cache when the API is unavailable on mobile. |
 

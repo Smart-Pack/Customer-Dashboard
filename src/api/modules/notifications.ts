@@ -181,3 +181,47 @@ export const markReadUpToIdWithCache = async (
     throw error
   }
 }
+
+/**
+ * Updates a notification through the REST API and saves the successfully
+ * updated notification to the local cache on mobile platforms.
+ *
+ * Falls back to updating the local notification cache when the native
+ * application cannot reach the API.
+ *
+ * @param id - The ID of the notification to update.
+ * @param payload - The read_at and/or dismissed_at timestamp to update.
+ * @returns The updated notification from the API, or the local cached notification.
+ */
+export const editWithCache = async (
+  id: string | number,
+  payload: UpdateNotificationPayload,
+): Promise<Notification | void> => {
+  try {
+    const response = await edit(id, payload)
+
+    if (isMobile()) {
+      await repositories.notifications.save(response)
+    }
+
+    return response
+  } catch (error: unknown) {
+    if (isMobile() && isAxiosError(error) && !error.response) {
+      const cachedNotification = await repositories.notifications.getById(Number(id))
+
+      if (cachedNotification) {
+        const updatedNotification: Notification = {
+          ...cachedNotification,
+          ...payload,
+        }
+
+        await repositories.notifications.save(updatedNotification)
+        return updatedNotification
+      }
+
+      throw error
+    }
+
+    throw error
+  }
+}
