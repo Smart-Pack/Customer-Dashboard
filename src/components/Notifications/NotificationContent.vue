@@ -508,10 +508,29 @@ async function dismissNotification(notification: Notification): Promise<void> {
 }
 
 /**
- * Opens the URL associated with a notification.
+ * Opens the URL associated with a notification and marks it as read.
  */
 async function openNotification(notification: Notification): Promise<void> {
   if (!notification.url) return
+
+  if (!notification.is_read) {
+    void notificationsApi
+      .editWithCache(notification.id, {
+        read_at: new Date().toISOString(),
+      })
+      .then((updatedNotification) => {
+        if (!updatedNotification || isUnmounted) return
+
+        notifications.value = notifications.value.map((item) =>
+          item.id === updatedNotification.id ? updatedNotification : item,
+        )
+
+        updateUnreadCount(unreadCount.value - 1)
+      })
+      .catch(() => {
+        // Ignore errors when marking the notification as read.
+      })
+  }
 
   try {
     if (/^https?:\/\//i.test(notification.url)) {

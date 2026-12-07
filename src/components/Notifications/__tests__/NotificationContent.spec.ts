@@ -86,6 +86,7 @@ const mocks = vi.hoisted(() => {
     saveNotification: vi.fn<typeof repositories.notifications.save>(),
     isMobile: vi.fn<() => boolean>(),
     editNotification: vi.fn<typeof notificationsApi.edit>(),
+    editNotificationWithCache: vi.fn<typeof notificationsApi.editWithCache>(),
 
     fetchConfig: vi.fn<ReturnType<typeof useMqttStore>['fetchConfig']>(),
 
@@ -114,6 +115,7 @@ vi.mock('@/api/modules', () => ({
   notifications: {
     listWithCache: mocks.listNotifications,
     edit: mocks.editNotification,
+    editWithCache: mocks.editNotificationWithCache,
   },
 }))
 
@@ -280,6 +282,17 @@ describe('NotificationContent', () => {
     mocks.saveNotification.mockResolvedValue(undefined)
 
     mocks.isMobile.mockReturnValue(false)
+    mocks.editNotificationWithCache.mockImplementation(
+      async (
+        id: Parameters<typeof notificationsApi.editWithCache>[0],
+        payload: UpdateNotificationPayload,
+      ): Promise<UpdatedNotification> =>
+        createNotification({
+          id: Number(id),
+          read_at: payload.read_at,
+          is_read: true,
+        }) as UpdatedNotification,
+    )
   })
 
   describe('initial loading', () => {
@@ -860,10 +873,12 @@ describe('NotificationContent', () => {
   })
 
   describe('opening notifications', () => {
-    it('navigates to an internal notification URL', async () => {
-      mocks.listNotifications.mockResolvedValue(createApiResponse([createNotification()], 1))
+    it('navigates to an internal notification URL and marks it as read', async () => {
+      const notification = createNotification()
 
-      const wrapper = mountComponent()
+      mocks.listNotifications.mockResolvedValue(createApiResponse([notification], 1))
+
+      const wrapper = mountComponent(1)
 
       await flushPromises()
 
@@ -872,6 +887,18 @@ describe('NotificationContent', () => {
       await flushPromises()
 
       expect(mocks.routerPush).toHaveBeenCalledWith('/dashboard/smartpacks/1/details')
+
+      expect(mocks.editNotificationWithCache).toHaveBeenCalledWith(
+        notification.id,
+        expect.objectContaining({
+          read_at: expect.any(String),
+        }),
+      )
+
+      expect(mocks.editNotificationWithCache).toHaveBeenCalledTimes(1)
+
+      // The unread count should decrease after the update succeeds.
+      expect(wrapper.emitted('unread-count-change')).toEqual([[0]])
 
       wrapper.unmount()
     })
