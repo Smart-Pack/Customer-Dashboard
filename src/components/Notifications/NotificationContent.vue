@@ -30,15 +30,22 @@
 
     <!-- Empty state -->
     <div v-else-if="notifications.length === 0" class="secondary-text py-6 text-center text-sm">
-      No unread notifications.
+      No notifications.
     </div>
 
     <!-- Scrollable notification list -->
-    <div v-else class="max-h-80 space-y-2 overflow-y-auto pr-1" aria-label="Unread notifications">
+    <div
+      v-else
+      ref="notificationsContainer"
+      class="max-h-80 space-y-2 overflow-y-auto pr-1"
+      aria-label="Notifications"
+    >
       <article
         v-for="notification in notifications"
         :key="notification.id"
+        :data-notification-id="notification.id"
         class="rounded-lg border border-gray-200 transition hover:bg-gray-50 dark:hover:bg-gray-800"
+        :class="{ 'bg-gray-50 dark:bg-gray-800/50': !notification.is_read }"
       >
         <div class="flex items-start gap-2 p-3">
           <!-- Notification content -->
@@ -65,26 +72,53 @@
             </time>
           </button>
 
-          <!-- Mark as read -->
-          <button
-            v-if="!notification.is_read"
-            type="button"
-            class="secondary-text shrink-0 rounded p-1 transition hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-700"
-            :aria-label="`Mark ${notification.title} as read`"
-            title="Mark as read"
-            :disabled="updatingNotificationIds.has(notification.id)"
-            @click="markAsRead(notification)"
-          >
-            <CloseIcon class="h-4 w-4" />
-          </button>
+          <!-- Notification actions -->
+          <div class="flex shrink-0 flex-col items-center gap-2">
+            <!-- Dismiss notification -->
+            <button
+              v-if="!notification.is_dismissed"
+              type="button"
+              class="secondary-text rounded p-1 transition hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-700"
+              :aria-label="`Dismiss ${notification.title}`"
+              title="Dismiss notification"
+              :disabled="updatingNotificationIds.has(notification.id)"
+              @click="dismissNotification(notification)"
+            >
+              <CloseIcon class="h-4 w-4" />
+            </button>
+
+            <!-- Unread indicator -->
+            <span
+              v-if="!notification.is_read"
+              class="h-2.5 w-2.5 rounded-full bg-blue-600"
+              aria-label="Unread notification"
+              title="Unread"
+            ></span>
+          </div>
         </div>
       </article>
+      <!-- Show more notifications -->
+      <button
+        v-if="pageNumber < Math.ceil(totalNotifications / 20)"
+        type="button"
+        class="form-submit w-full text-sm py-2 px-3 mt-2"
+        :disabled="isLoading"
+        :aria-busy="isLoading"
+        @click.stop="fetchNextPage"
+      >
+        <div v-if="isLoading" class="flex justify-center items-center">
+          <span>Please wait...</span>
+          <span class="ml-4 submit-spinner" aria-hidden="true"></span>
+        </div>
+
+        <span v-else>Show more</span>
+      </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import mqtt from 'mqtt'
 import type { MqttClient } from 'mqtt'
@@ -103,6 +137,7 @@ defineOptions({
 
 const props = defineProps<{
   unreadCount: number
+  isDropdownOpen: boolean
 }>()
 
 const emit = defineEmits<{
@@ -115,10 +150,14 @@ const mqttStore = useMqttStore()
 const { $notifyError } = useGlobals()
 
 const notifications = ref<Notification[]>([])
+const totalNotifications = ref(0)
+const pageNumber = ref(1)
 const isLoading = ref(false)
 const errorMessage = ref<string | null>(null)
 const mqttConnected = ref(false)
 const updatingNotificationIds = ref(new Set<number>())
+
+const notificationsContainer = ref<HTMLElement | null>(null)
 
 /**
  * Local count avoids emitting a value based on a potentially stale prop.
@@ -140,6 +179,23 @@ watch(
   () => props.unreadCount,
   (count) => {
     unreadCount.value = count
+  },
+)
+
+watch(
+  () => props.isDropdownOpen,
+  async (isDropdownOpen) => {
+    if (isDropdownOpen) {
+      await fetchNotifications()
+      await nextTick()
+
+      notificationsContainer.value?.scrollTo({
+        top: 0,
+        behavior: 'instant',
+      })
+    } else {
+      pageNumber.value = 1
+    }
   },
 )
 
@@ -206,8 +262,8 @@ function handleMqttMessage(payload: Uint8Array): void {
 
     const notification = message.data
 
-    // This component displays unread, non-dismissed notifications only.
-    if (notification.is_read || notification.is_dismissed) {
+    // This component displays non-dismissed notifications only.
+    if (notification.is_dismissed) {
       return
     }
 
@@ -219,10 +275,16 @@ function handleMqttMessage(payload: Uint8Array): void {
     }
 
     notifications.value.unshift(notification)
-    notifications.value = notifications.value.slice(0, 20)
 
-    mqttUnreadIds.add(notification.id)
-    updateUnreadCount(unreadCount.value + 1)
+    if (pageNumber.value === 1) {
+      notifications.value = notifications.value.slice(0, 20)
+    }
+    totalNotifications.value += 1
+
+    if (!notification.is_read) {
+      mqttUnreadIds.add(notification.id)
+      updateUnreadCount(unreadCount.value + 1)
+    }
     // Persist new MQTT notifications locally in mobile mode.
     if (isMobile()) {
       void repositories.notifications.save(notification).catch((error: unknown) => {
@@ -281,6 +343,7 @@ async function connectToNotifications(): Promise<void> {
         reconnectPeriod: 3000,
         connectTimeout: 15000,
         clean: true,
+        resubscribe: false,
       })
 
       mqttClient = client
@@ -301,15 +364,16 @@ async function connectToNotifications(): Promise<void> {
             return
           }
 
-          const rejected = granted?.some((subscription) => subscription.qos === 128)
-
-          if (rejected || !granted?.length) {
-            mqttConnected.value = false
-            console.error('[MQTT] Broker rejected subscription:', topic)
+          if (!granted?.length || granted.some(({ qos }) => qos === 128)) {
+            console.error('[MQTT] Subscription was not confirmed:', {
+              topic,
+              granted,
+            })
             return
           }
 
           mqttConnected.value = true
+
           console.info('[MQTT] Subscribed to:', topic)
         })
       })
@@ -369,12 +433,54 @@ function disconnectFromNotifications(): void {
 }
 
 /**
+ * Fetches the next page of notifications and scrolls to its first notification.
+ */
+async function fetchNextPage(): Promise<void> {
+  if (isLoading.value || notifications.value.length >= totalNotifications.value) {
+    return
+  }
+
+  const previousNotificationIds = new Set(
+    notifications.value.map((notification) => notification.id),
+  )
+
+  const nextPage = pageNumber.value + 1
+
+  const previousNotificationCount = notifications.value.length
+
+  await fetchNotifications(nextPage)
+
+  if (notifications.value.length === previousNotificationCount) {
+    return
+  }
+
+  pageNumber.value = nextPage
+
+  const nextNotification = notifications.value.find(
+    (notification) => !previousNotificationIds.has(notification.id),
+  )
+
+  if (nextNotification) {
+    await nextTick()
+
+    notificationsContainer.value
+      ?.querySelector(`[data-notification-id="${nextNotification.id}"]`)
+      ?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+  }
+}
+
+/**
  * Fetches unread notifications from the REST API with local cache fallback.
  *
  * MQTT events received while this request is in progress are preserved,
  * even if they are not present in the API or cached response.
+ *
+ * @param page - The notification page to fetch. Defaults to 1.
  */
-async function fetchNotifications(): Promise<void> {
+async function fetchNotifications(page = 1): Promise<void> {
   if (fetchAttempt) {
     return fetchAttempt
   }
@@ -388,11 +494,14 @@ async function fetchNotifications(): Promise<void> {
 
     try {
       const response = await notificationsApi.listWithCache({
-        status: 'unread_not_dismissed',
+        is_dismissed: false,
         page_size: 20,
+        page,
       })
 
       if (isUnmounted) return
+
+      totalNotifications.value = response.count
 
       const apiNotifications = response.results
       const apiIds = new Set(apiNotifications.map((item) => item.id))
@@ -400,34 +509,33 @@ async function fetchNotifications(): Promise<void> {
 
       // API results are authoritative for notifications already fetched.
       for (const notification of apiNotifications) {
-        if (!notification.is_read && !notification.is_dismissed) {
+        if (!notification.is_dismissed) {
           mergedNotifications.set(notification.id, notification)
         }
       }
 
       // Preserve unread MQTT notifications received during the API request.
       for (const notification of [...existingNotifications, ...notifications.value]) {
-        if (
-          !notification.is_read &&
-          !notification.is_dismissed &&
-          !mergedNotifications.has(notification.id)
-        ) {
+        if (!notification.is_dismissed && !mergedNotifications.has(notification.id)) {
           mergedNotifications.set(notification.id, notification)
         }
       }
 
-      notifications.value = [...mergedNotifications.values()]
-        .sort((a, b) => new Date(b.created).getTime() - new Date(a.created).getTime())
-        .slice(0, 20)
+      // Merge notifications and sort them by creation date, newest first.
+      notifications.value = [...mergedNotifications.values()].sort(
+        (a, b) => new Date(b.created).getTime() - new Date(a.created).getTime(),
+      )
+
+      // Limit the notification list to 20 items when fetching the first page.
+      // Subsequent pages retain previously loaded notifications.
+      if (page === 1) {
+        notifications.value = notifications.value.slice(0, 20)
+      }
 
       // Only add MQTT notifications that the API count does not include.
       for (const id of apiIds) {
         mqttUnreadIds.delete(id)
       }
-
-      const additionalUnreadCount = [...mqttUnreadIds].filter((id) => !apiIds.has(id)).length
-
-      updateUnreadCount(response.count + additionalUnreadCount)
     } catch (error: unknown) {
       if (isUnmounted) return
 
@@ -456,12 +564,13 @@ async function retry(): Promise<void> {
 }
 
 /**
- * Marks a notification as read.
+ * Dismisses a notification.
  *
- * The unread list and count are updated only after the API succeeds.
+ * The notification is removed from the list only after the API succeeds.
+ * The unread count is decremented only if the notification was unread.
  */
-async function markAsRead(notification: Notification): Promise<void> {
-  if (notification.is_read || updatingNotificationIds.value.has(notification.id)) {
+async function dismissNotification(notification: Notification): Promise<void> {
+  if (notification.is_dismissed || updatingNotificationIds.value.has(notification.id)) {
     return
   }
 
@@ -469,9 +578,9 @@ async function markAsRead(notification: Notification): Promise<void> {
 
   try {
     const updatedNotification = await notificationsApi.edit(notification.id, {
-      read_at: new Date().toISOString(),
+      dismissed_at: new Date().toISOString(),
     })
-    // Synchronize the server response with the local SQLite cache.
+
     if (isMobile()) {
       void repositories.notifications.save(updatedNotification).catch((error: unknown) => {
         console.error(
@@ -484,28 +593,17 @@ async function markAsRead(notification: Notification): Promise<void> {
 
     if (isUnmounted) return
 
-    if (!updatedNotification.is_read && !updatedNotification.is_dismissed) {
-      const index = notifications.value.findIndex((item) => item.id === notification.id)
-
-      if (index !== -1) {
-        notifications.value.splice(index, 1, updatedNotification)
-      }
-
-      return
-    }
-
-    const wasPresent = notifications.value.some((item) => item.id === notification.id)
-
     notifications.value = notifications.value.filter((item) => item.id !== notification.id)
 
     const wasTrackedByMqtt = mqttUnreadIds.delete(notification.id)
 
-    if (wasPresent || wasTrackedByMqtt) {
+    if (!notification.is_read || wasTrackedByMqtt) {
       updateUnreadCount(unreadCount.value - 1)
     }
+    totalNotifications.value = Math.max(0, totalNotifications.value - 1)
   } catch (error: unknown) {
     if (!isUnmounted) {
-      $notifyError(error instanceof Error ? error.message : 'Unable to mark notification as read.')
+      $notifyError(error instanceof Error ? error.message : 'Unable to dismiss notification.')
     }
   } finally {
     updatingNotificationIds.value.delete(notification.id)
@@ -513,10 +611,29 @@ async function markAsRead(notification: Notification): Promise<void> {
 }
 
 /**
- * Opens the URL associated with a notification.
+ * Opens the URL associated with a notification and marks it as read.
  */
 async function openNotification(notification: Notification): Promise<void> {
   if (!notification.url) return
+
+  if (!notification.is_read) {
+    void notificationsApi
+      .editWithCache(notification.id, {
+        read_at: new Date().toISOString(),
+      })
+      .then((updatedNotification) => {
+        if (!updatedNotification || isUnmounted) return
+
+        notifications.value = notifications.value.map((item) =>
+          item.id === updatedNotification.id ? updatedNotification : item,
+        )
+
+        updateUnreadCount(unreadCount.value - 1)
+      })
+      .catch(() => {
+        // Ignore errors when marking the notification as read.
+      })
+  }
 
   try {
     if (/^https?:\/\//i.test(notification.url)) {

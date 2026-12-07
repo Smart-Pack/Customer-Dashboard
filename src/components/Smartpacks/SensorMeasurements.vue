@@ -583,6 +583,7 @@ async function connectToSmartPack(): Promise<void> {
         reconnectPeriod: 3000,
         connectTimeout: 15000,
         clean: true,
+        resubscribe: false,
       })
 
       mqttClient = client
@@ -596,6 +597,8 @@ async function connectToSmartPack(): Promise<void> {
 
         // Subscribe to the currently selected SmartPack.
         const currentTopic = `smartpacks/${props.smartpackUid}`
+
+        console.info('[MQTT] Connected to HiveMQ Cloud.')
 
         client.subscribe(currentTopic, { qos: 0 }, (err, granted) => {
           if (isUnmounted || mqttClient !== client) {

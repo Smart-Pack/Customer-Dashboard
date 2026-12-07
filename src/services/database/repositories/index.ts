@@ -12,6 +12,7 @@ import * as bluetoothSensorMeasurements from './bluetoothSensorMeasurements'
 import * as smartpackSensorMeasurements from './smartpackSensorMeasurements'
 import * as notifications from './notifications'
 import * as notificationPreferences from './notificationPreferences'
+import * as mqttConfig from './mqttConfig'
 
 /**
  * Clears all account-specific cached data.
@@ -29,6 +30,7 @@ async function clearAll(): Promise<void> {
   await smartpacks.clear()
   await groupMembers.clear()
   await groups.clear()
+  await mqttConfig.clear()
 }
 
 const repositories = {
@@ -41,6 +43,7 @@ const repositories = {
   smartpackSensorMeasurements,
   bluetoothSensorMeasurements,
   smartpacks,
+  mqttConfig,
   clearAll,
 }
 
@@ -54,6 +57,7 @@ export {
   smartpackSensorMeasurements,
   bluetoothSensorMeasurements,
   smartpacks,
+  mqttConfig,
   clearAll,
 }
 

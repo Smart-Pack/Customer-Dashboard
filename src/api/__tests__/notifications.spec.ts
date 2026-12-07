@@ -3,8 +3,19 @@ import apiClient from '@/api/client'
 import { NOTIFICATIONS } from '@/api/endpoints'
 import { fetchPaginatedWithCache, repositories } from '@/services/database'
 import type { ItemNotFoundError } from '@/api/types'
-import { edit, getById, list, listWithCache } from '../modules/notifications'
+import { isMobile } from '@/utils/platform'
+import {
+  edit,
+  editWithCache,
+  getById,
+  list,
+  listWithCache,
+  markRead,
+  markReadUpToIdWithCache,
+} from '../modules/notifications'
+
 import type {
+  BulkReadNotificationsResponse,
   Notification,
   NotificationListResult,
   NotificationQueryParams,
@@ -15,6 +26,7 @@ vi.mock('@/api/client', () => ({
   default: {
     get: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
     patch: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+    post: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
   },
 }))
 
@@ -28,12 +40,18 @@ vi.mock('@/services/database', async (importOriginal) => {
       ...actual.repositories,
       notifications: {
         ...actual.repositories.notifications,
-        replaceList: vi.fn<typeof actual.repositories.notifications.replaceList>(),
+        save: vi.fn<typeof actual.repositories.notifications.save>(),
+        getById: vi.fn<typeof actual.repositories.notifications.getById>(),
+        saveList: vi.fn<typeof actual.repositories.notifications.saveList>(),
         getPaginated: vi.fn<typeof actual.repositories.notifications.getPaginated>(),
+        markReadUpToId: vi.fn<typeof actual.repositories.notifications.markReadUpToId>(),
       },
     },
   }
 })
+vi.mock('@/utils/platform', () => ({
+  isMobile: vi.fn<() => boolean>(),
+}))
 
 const mockNotification: Notification = {
   id: 1,
@@ -55,6 +73,11 @@ const mockPaginatedResponse: NotificationListResult = {
   next: null,
   previous: null,
   results: [mockNotification],
+}
+
+const mockBulkReadResponse: BulkReadNotificationsResponse = {
+  detail: 'Notifications successfully marked as read.',
+  updated_count: 3,
 }
 
 const createApiError = (status: number): ItemNotFoundError =>
@@ -151,7 +174,7 @@ describe('notifications API', () => {
       expect(apiClient.get).toHaveBeenCalledWith(NOTIFICATIONS.collectionWithQuery(params))
     })
 
-    it('passes fetched notifications to the repository replaceList function', async () => {
+    it('passes fetched notifications to the repository saveList function', async () => {
       vi.mocked(fetchPaginatedWithCache).mockImplementationOnce(async ({ save }) => {
         await save([mockNotification])
         return result
@@ -159,7 +182,7 @@ describe('notifications API', () => {
 
       await listWithCache(params)
 
-      expect(repositories.notifications.replaceList).toHaveBeenCalledExactlyOnceWith([
+      expect(repositories.notifications.saveList).toHaveBeenCalledExactlyOnceWith([
         mockNotification,
       ])
     })
@@ -288,6 +311,266 @@ describe('notifications API', () => {
       vi.mocked(apiClient.patch).mockRejectedValueOnce(error)
 
       await expect(edit(1, { read_at: null })).rejects.toBe(error)
+    })
+  })
+  describe('editWithCache', () => {
+    const payload: UpdateNotificationPayload = {
+      read_at: '2026-10-26T11:00:00Z',
+    }
+
+    const updatedNotification: Notification = {
+      ...mockNotification,
+      read_at: payload.read_at ?? null,
+      is_read: true,
+    }
+
+    beforeEach(() => {
+      vi.mocked(isMobile).mockReturnValue(false)
+    })
+
+    it('updates a notification without saving to cache on web', async () => {
+      vi.mocked(apiClient.patch).mockResolvedValueOnce({
+        data: updatedNotification,
+      })
+
+      const result = await editWithCache(1, payload)
+
+      expect(apiClient.patch).toHaveBeenCalledWith(NOTIFICATIONS.detail(1), payload)
+      expect(result).toEqual(updatedNotification)
+      expect(repositories.notifications.save).not.toHaveBeenCalled()
+    })
+
+    it('updates a notification and saves it to cache on mobile', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+      vi.mocked(apiClient.patch).mockResolvedValueOnce({
+        data: updatedNotification,
+      })
+      vi.mocked(repositories.notifications.save).mockResolvedValueOnce(undefined)
+
+      const result = await editWithCache(1, payload)
+
+      expect(result).toEqual(updatedNotification)
+      expect(repositories.notifications.save).toHaveBeenCalledWith(updatedNotification)
+    })
+
+    it('updates the cached notification when a network error occurs on mobile', async () => {
+      const networkError = Object.assign(new Error('Network Error'), {
+        isAxiosError: true,
+      })
+
+      const cachedNotification = {
+        ...mockNotification,
+        cached_at: '2026-10-26T10:00:00Z',
+      }
+
+      const expectedNotification: Notification = {
+        ...cachedNotification,
+        ...payload,
+        is_read: mockNotification.is_read,
+      }
+
+      vi.mocked(isMobile).mockReturnValue(true)
+      vi.mocked(apiClient.patch).mockRejectedValueOnce(networkError)
+      vi.mocked(repositories.notifications.getById).mockResolvedValueOnce(cachedNotification)
+      vi.mocked(repositories.notifications.save).mockResolvedValueOnce(undefined)
+
+      const result = await editWithCache(1, payload)
+
+      expect(repositories.notifications.getById).toHaveBeenCalledWith(1)
+      expect(repositories.notifications.save).toHaveBeenCalledWith(expectedNotification)
+      expect(result).toEqual(expectedNotification)
+    })
+
+    it('rethrows the network error when the notification is not cached', async () => {
+      const networkError = Object.assign(new Error('Network Error'), {
+        isAxiosError: true,
+      })
+
+      vi.mocked(isMobile).mockReturnValue(true)
+      vi.mocked(apiClient.patch).mockRejectedValueOnce(networkError)
+      vi.mocked(repositories.notifications.getById).mockResolvedValueOnce(null)
+
+      await expect(editWithCache(1, payload)).rejects.toBe(networkError)
+
+      expect(repositories.notifications.save).not.toHaveBeenCalled()
+    })
+
+    it('rethrows API errors other than network errors on mobile', async () => {
+      const error = createApiError(500)
+
+      vi.mocked(isMobile).mockReturnValue(true)
+      vi.mocked(apiClient.patch).mockRejectedValueOnce(error)
+
+      await expect(editWithCache(1, payload)).rejects.toBe(error)
+
+      expect(repositories.notifications.getById).not.toHaveBeenCalled()
+      expect(repositories.notifications.save).not.toHaveBeenCalled()
+    })
+
+    it('rethrows network errors on web without updating the cache', async () => {
+      const networkError = Object.assign(new Error('Network Error'), {
+        isAxiosError: true,
+      })
+
+      vi.mocked(apiClient.patch).mockRejectedValueOnce(networkError)
+
+      await expect(editWithCache(1, payload)).rejects.toBe(networkError)
+
+      expect(repositories.notifications.getById).not.toHaveBeenCalled()
+      expect(repositories.notifications.save).not.toHaveBeenCalled()
+    })
+
+    it('rethrows errors when saving the updated notification to cache fails', async () => {
+      const cacheError = new Error('Failed to save notification')
+
+      vi.mocked(isMobile).mockReturnValue(true)
+      vi.mocked(apiClient.patch).mockResolvedValueOnce({
+        data: updatedNotification,
+      })
+      vi.mocked(repositories.notifications.save).mockRejectedValueOnce(cacheError)
+
+      await expect(editWithCache(1, payload)).rejects.toBe(cacheError)
+    })
+
+    it('rethrows errors when retrieving the cached notification fails', async () => {
+      const cacheError = new Error('Failed to retrieve notification')
+
+      vi.mocked(isMobile).mockReturnValue(true)
+      vi.mocked(apiClient.patch).mockRejectedValueOnce(
+        Object.assign(new Error('Network Error'), { isAxiosError: true }),
+      )
+      vi.mocked(repositories.notifications.getById).mockRejectedValueOnce(cacheError)
+
+      await expect(editWithCache(1, payload)).rejects.toBe(cacheError)
+    })
+  })
+  describe('markRead', () => {
+    it('marks notifications as read up to the specified notification ID', async () => {
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
+        data: mockBulkReadResponse,
+      })
+
+      const latestNotificationId = 103
+
+      const result = await markRead(latestNotificationId)
+
+      expect(apiClient.post).toHaveBeenCalledWith(NOTIFICATIONS.MARK_READ, {
+        latest_notification_id: latestNotificationId,
+      })
+
+      expect(result).toEqual(mockBulkReadResponse)
+    })
+
+    it('returns zero when no unread notifications match', async () => {
+      const response: BulkReadNotificationsResponse = {
+        detail: 'Notifications successfully marked as read.',
+        updated_count: 0,
+      }
+
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
+        data: response,
+      })
+
+      const result = await markRead(103)
+
+      expect(result.updated_count).toBe(0)
+    })
+
+    it('propagates errors when the request fails', async () => {
+      const error = new Error('Network error')
+      vi.mocked(apiClient.post).mockRejectedValueOnce(error)
+
+      await expect(markRead(103)).rejects.toThrow('Network error')
+    })
+  })
+  describe('markReadUpToIdWithCache', () => {
+    const latestNotificationId = 3
+
+    beforeEach(() => {
+      vi.mocked(isMobile).mockReturnValue(false)
+    })
+
+    it('marks notifications as read through the API on web', async () => {
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
+        data: mockBulkReadResponse,
+      })
+
+      const result = await markReadUpToIdWithCache(latestNotificationId)
+
+      expect(apiClient.post).toHaveBeenCalledWith(NOTIFICATIONS.MARK_READ, {
+        latest_notification_id: latestNotificationId,
+      })
+      expect(repositories.notifications.markReadUpToId).not.toHaveBeenCalled()
+      expect(result).toEqual(mockBulkReadResponse)
+    })
+
+    it('updates the local cache when the API succeeds on mobile', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+      vi.mocked(apiClient.post).mockResolvedValueOnce({
+        data: mockBulkReadResponse,
+      })
+
+      const result = await markReadUpToIdWithCache(latestNotificationId)
+
+      expect(apiClient.post).toHaveBeenCalledWith(NOTIFICATIONS.MARK_READ, {
+        latest_notification_id: latestNotificationId,
+      })
+      expect(repositories.notifications.markReadUpToId).toHaveBeenCalledWith(latestNotificationId)
+      expect(result).toEqual(mockBulkReadResponse)
+    })
+
+    it('updates the local cache when the API request fails with a network error on mobile', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+
+      const networkError = Object.assign(new Error('Network Error'), {
+        isAxiosError: true,
+      })
+
+      vi.mocked(apiClient.post).mockRejectedValueOnce(networkError)
+
+      const result = await markReadUpToIdWithCache(latestNotificationId)
+
+      expect(repositories.notifications.markReadUpToId).toHaveBeenCalledWith(latestNotificationId)
+      expect(result).toBeUndefined()
+    })
+
+    it('does not update the local cache when the API returns a server error', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+
+      const error = createApiError(500)
+      vi.mocked(apiClient.post).mockRejectedValueOnce(error)
+
+      await expect(markReadUpToIdWithCache(latestNotificationId)).rejects.toBe(error)
+
+      expect(repositories.notifications.markReadUpToId).not.toHaveBeenCalled()
+    })
+
+    it('rethrows network errors on web without updating the local cache', async () => {
+      const networkError = Object.assign(new Error('Network Error'), {
+        isAxiosError: true,
+      })
+
+      vi.mocked(apiClient.post).mockRejectedValueOnce(networkError)
+
+      await expect(markReadUpToIdWithCache(latestNotificationId)).rejects.toBe(networkError)
+
+      expect(repositories.notifications.markReadUpToId).not.toHaveBeenCalled()
+    })
+
+    it('rethrows errors when updating the local cache fails', async () => {
+      vi.mocked(isMobile).mockReturnValue(true)
+
+      const cacheError = new Error('SQLite update failed')
+
+      vi.mocked(apiClient.post).mockRejectedValueOnce(
+        Object.assign(new Error('Network Error'), {
+          isAxiosError: true,
+        }),
+      )
+
+      vi.mocked(repositories.notifications.markReadUpToId).mockRejectedValueOnce(cacheError)
+
+      await expect(markReadUpToIdWithCache(latestNotificationId)).rejects.toBe(cacheError)
     })
   })
 })

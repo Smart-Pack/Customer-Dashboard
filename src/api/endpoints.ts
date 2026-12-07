@@ -129,6 +129,7 @@ export const MQTT = {
 
 export const NOTIFICATIONS = {
   COLLECTION: 'v1/core/notifications/',
+  MARK_READ: 'v1/core/notifications/mark-read/',
 
   collectionWithQuery: (params?: object) => {
     if (!params) return NOTIFICATIONS.COLLECTION

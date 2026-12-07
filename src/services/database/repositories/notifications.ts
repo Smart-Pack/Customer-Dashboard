@@ -348,6 +348,26 @@ async function markAsRead(id: number, readAt = new Date().toISOString()): Promis
 }
 
 /**
+ * Marks cached notifications as read up to and including the specified ID.
+ *
+ * @param latestNotificationId - ID of the latest notification to mark as read.
+ */
+async function markReadUpToId(latestNotificationId: number): Promise<void> {
+  const readAt = new Date().toISOString()
+
+  await withTransaction(async (db) => {
+    await db.run(
+      `UPDATE cached_notifications
+       SET is_read = 1,
+           read_at = COALESCE(read_at, ?)
+       WHERE id <= ?`,
+      [readAt, latestNotificationId],
+      false,
+    )
+  })
+}
+
+/**
  * Marks a cached notification as unread.
  *
  * @param id - Notification ID.
@@ -421,6 +441,7 @@ export {
   getPaginated,
   markAsRead,
   markAsUnread,
+  markReadUpToId,
   dismiss,
   deleteById,
   clear,

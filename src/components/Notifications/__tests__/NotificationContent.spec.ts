@@ -86,6 +86,7 @@ const mocks = vi.hoisted(() => {
     saveNotification: vi.fn<typeof repositories.notifications.save>(),
     isMobile: vi.fn<() => boolean>(),
     editNotification: vi.fn<typeof notificationsApi.edit>(),
+    editNotificationWithCache: vi.fn<typeof notificationsApi.editWithCache>(),
 
     fetchConfig: vi.fn<ReturnType<typeof useMqttStore>['fetchConfig']>(),
 
@@ -114,6 +115,7 @@ vi.mock('@/api/modules', () => ({
   notifications: {
     listWithCache: mocks.listNotifications,
     edit: mocks.editNotification,
+    editWithCache: mocks.editNotificationWithCache,
   },
 }))
 
@@ -217,11 +219,16 @@ function mountComponent(unreadCount = 0) {
   return mount(NotificationContent, {
     props: {
       unreadCount,
+      isDropdownOpen: false,
     },
   })
 }
 
 describe('NotificationContent', () => {
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value: vi.fn<(arg?: ScrollIntoViewOptions) => void>(),
+  })
   beforeEach(() => {
     vi.clearAllMocks()
 
@@ -280,10 +287,21 @@ describe('NotificationContent', () => {
     mocks.saveNotification.mockResolvedValue(undefined)
 
     mocks.isMobile.mockReturnValue(false)
+    mocks.editNotificationWithCache.mockImplementation(
+      async (
+        id: Parameters<typeof notificationsApi.editWithCache>[0],
+        payload: UpdateNotificationPayload,
+      ): Promise<UpdatedNotification> =>
+        createNotification({
+          id: Number(id),
+          read_at: payload.read_at,
+          is_read: true,
+        }) as UpdatedNotification,
+    )
   })
 
   describe('initial loading', () => {
-    it('fetches unread, non-dismissed notifications on mount', async () => {
+    it('fetches non-dismissed notifications on mount', async () => {
       let resolveRequest!: (value: NotificationListResult) => void
 
       mocks.listNotifications.mockReturnValue(
@@ -303,8 +321,9 @@ describe('NotificationContent', () => {
       await flushPromises()
 
       expect(mocks.listNotifications).toHaveBeenCalledWith({
-        status: 'unread_not_dismissed',
+        is_dismissed: false,
         page_size: 20,
+        page: 1,
       })
 
       expect(wrapper.text()).toContain('SmartPack SOS Alert')
@@ -317,8 +336,8 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      expect(wrapper.text()).toContain('No unread notifications.')
-      expect(wrapper.find('[aria-label="Unread notifications"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('No notifications.')
+      expect(wrapper.find('[aria-label="Notifications"]').exists()).toBe(false)
 
       wrapper.unmount()
     })
@@ -367,7 +386,74 @@ describe('NotificationContent', () => {
       wrapper.unmount()
     })
   })
+  describe('refreshing notifications when dropdown opens', () => {
+    it('fetches notifications when the dropdown opens', async () => {
+      const wrapper = mountComponent()
 
+      await flushPromises()
+
+      mocks.listNotifications.mockClear()
+
+      await wrapper.setProps({ isDropdownOpen: true })
+
+      await flushPromises()
+
+      expect(mocks.listNotifications).toHaveBeenCalledTimes(1)
+      expect(mocks.listNotifications).toHaveBeenCalledWith({
+        is_dismissed: false,
+        page_size: 20,
+        page: 1,
+      })
+
+      wrapper.unmount()
+    })
+
+    it('does not fetch notifications when the dropdown closes', async () => {
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      mocks.listNotifications.mockClear()
+
+      await wrapper.setProps({ isDropdownOpen: true })
+      await flushPromises()
+
+      mocks.listNotifications.mockClear()
+
+      await wrapper.setProps({ isDropdownOpen: false })
+      await flushPromises()
+
+      expect(mocks.listNotifications).not.toHaveBeenCalled()
+
+      wrapper.unmount()
+    })
+    it('scrolls to the top when the dropdown opens', async () => {
+      Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+        configurable: true,
+        value: vi.fn<(arg?: ScrollToOptions) => void>(),
+      })
+
+      const scrollTo = vi.spyOn(HTMLElement.prototype, 'scrollTo')
+
+      mocks.listNotifications.mockResolvedValue(
+        createApiResponse([createNotification({ id: 1, title: 'Test notification' })], 1),
+      )
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+      await wrapper.setProps({ isDropdownOpen: true })
+      await flushPromises()
+
+      expect(scrollTo).toHaveBeenCalledWith({
+        top: 0,
+        behavior: 'instant',
+      })
+
+      wrapper.unmount()
+      scrollTo.mockRestore()
+    })
+  })
   describe('API errors and retry', () => {
     it('displays an error when fetching notifications fails', async () => {
       mocks.listNotifications.mockRejectedValue(new Error('Network unavailable'))
@@ -602,7 +688,7 @@ describe('NotificationContent', () => {
       wrapper.unmount()
     })
 
-    it('ignores notifications that are already read', async () => {
+    it('displays read notifications without changing the unread count', async () => {
       const wrapper = mountComponent()
 
       await flushPromises()
@@ -618,7 +704,7 @@ describe('NotificationContent', () => {
         }),
       )
 
-      expect(wrapper.text()).not.toContain('SmartPack SOS Alert')
+      expect(wrapper.text()).toContain('SmartPack SOS Alert')
 
       expect((wrapper.emitted('unread-count-change') ?? []).length).toBe(countBefore)
 
@@ -717,7 +803,7 @@ describe('NotificationContent', () => {
       wrapper.unmount()
     })
 
-    it('limits the displayed notification list to 20 items', async () => {
+    it('limits the displayed notification list to 20 items on page 1', async () => {
       const notifications = Array.from({ length: 20 }, (_, index) =>
         createNotification({
           id: index + 1,
@@ -750,10 +836,58 @@ describe('NotificationContent', () => {
 
       wrapper.unmount()
     })
+    it('preserves loaded notifications when a new MQTT notification arrives on page 2', async () => {
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+      await connectMqtt()
+
+      // Load the second page.
+      await wrapper.vm.$nextTick()
+
+      // Invoke the next-page action through the Show more button.
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      expect(showMoreButton).toBeDefined()
+
+      await showMoreButton!.trigger('click')
+
+      await flushPromises()
+
+      expect(wrapper.findAll('article')).toHaveLength(25)
+
+      // Receive a new notification over MQTT.
+      await publishNotification(
+        createNotification({
+          id: 100,
+          title: 'Newest notification',
+          created: '2026-10-27T12:00:00Z',
+        }),
+      )
+
+      expect(wrapper.findAll('article')).toHaveLength(26)
+      expect(wrapper.text()).toContain('Newest notification')
+      expect(wrapper.text()).toContain('Notification 25')
+
+      wrapper.unmount()
+    })
   })
 
-  describe('marking notifications as read', () => {
-    it('marks a notification as read and removes it from the unread list', async () => {
+  describe('dismissing notifications', () => {
+    it('dismisses a notification and removes it from the list', async () => {
       const notification = createNotification()
 
       mocks.listNotifications.mockResolvedValue(createApiResponse([notification], 1))
@@ -762,44 +896,44 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      await wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]').trigger('click')
+      await wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]').trigger('click')
 
       await flushPromises()
 
       expect(mocks.editNotification).toHaveBeenCalledWith(
         notification.id,
         expect.objectContaining({
-          read_at: expect.any(String),
+          dismissed_at: expect.any(String),
         }),
       )
 
-      expect(wrapper.text()).toContain('No unread notifications.')
+      expect(wrapper.text()).toContain('No notifications.')
       expect(wrapper.emitted('unread-count-change')).toContainEqual([0])
 
       wrapper.unmount()
     })
 
-    it('shows an error if marking a notification as read fails', async () => {
+    it('shows an error if dismissing a notification fails', async () => {
       mocks.listNotifications.mockResolvedValue(createApiResponse([createNotification()], 1))
 
-      mocks.editNotification.mockRejectedValue(new Error('Unable to update notification'))
+      mocks.editNotification.mockRejectedValue(new Error('Unable to dismiss notification'))
 
       const wrapper = mountComponent(1)
 
       await flushPromises()
 
-      await wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]').trigger('click')
+      await wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]').trigger('click')
 
       await flushPromises()
 
-      expect(mocks.notifyError).toHaveBeenCalledWith('Unable to update notification')
+      expect(mocks.notifyError).toHaveBeenCalledWith('Unable to dismiss notification')
 
       expect(wrapper.text()).toContain('SmartPack SOS Alert')
 
       wrapper.unmount()
     })
 
-    it('does not show a mark-as-read button for a read notification', async () => {
+    it('shows the dismiss button for read notifications', async () => {
       mocks.listNotifications.mockResolvedValue(
         createApiResponse(
           [
@@ -816,12 +950,12 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      expect(wrapper.find('[aria-label="Mark SmartPack SOS Alert as read"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="Dismiss SmartPack SOS Alert"]').exists()).toBe(true)
 
       wrapper.unmount()
     })
 
-    it('prevents duplicate mark-as-read requests while an update is pending', async () => {
+    it('prevents duplicate dismiss requests while an update is pending', async () => {
       let resolveEdit!: (value: UpdatedNotification) => void
 
       mocks.listNotifications.mockResolvedValue(createApiResponse([createNotification()], 1))
@@ -836,20 +970,20 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      const button = wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]')
+      const button = wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]')
 
       await button.trigger('click')
 
       expect(mocks.editNotification).toHaveBeenCalledTimes(1)
 
       expect(
-        wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]').attributes('disabled'),
+        wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]').attributes('disabled'),
       ).toBeDefined()
 
       resolveEdit(
         createNotification({
-          is_read: true,
-          read_at: '2026-10-27T10:30:00Z',
+          is_dismissed: true,
+          dismissed_at: '2026-10-27T10:30:00Z',
         }) as UpdatedNotification,
       )
 
@@ -860,10 +994,12 @@ describe('NotificationContent', () => {
   })
 
   describe('opening notifications', () => {
-    it('navigates to an internal notification URL', async () => {
-      mocks.listNotifications.mockResolvedValue(createApiResponse([createNotification()], 1))
+    it('navigates to an internal notification URL and marks it as read', async () => {
+      const notification = createNotification()
 
-      const wrapper = mountComponent()
+      mocks.listNotifications.mockResolvedValue(createApiResponse([notification], 1))
+
+      const wrapper = mountComponent(1)
 
       await flushPromises()
 
@@ -872,6 +1008,18 @@ describe('NotificationContent', () => {
       await flushPromises()
 
       expect(mocks.routerPush).toHaveBeenCalledWith('/dashboard/smartpacks/1/details')
+
+      expect(mocks.editNotificationWithCache).toHaveBeenCalledWith(
+        notification.id,
+        expect.objectContaining({
+          read_at: expect.any(String),
+        }),
+      )
+
+      expect(mocks.editNotificationWithCache).toHaveBeenCalledTimes(1)
+
+      // The unread count should decrease after the update succeeds.
+      expect(wrapper.emitted('unread-count-change')).toEqual([[0]])
 
       wrapper.unmount()
     })
@@ -900,13 +1048,181 @@ describe('NotificationContent', () => {
 
       await flushPromises()
 
-      await wrapper.get('[aria-label="Mark SmartPack SOS Alert as read"]').trigger('click')
+      await wrapper.get('[aria-label="Dismiss SmartPack SOS Alert"]').trigger('click')
 
       await flushPromises()
 
       const countEvents = wrapper.emitted('unread-count-change') ?? []
 
       expect(countEvents.every(([count]) => Number(count) >= 0)).toBe(true)
+
+      wrapper.unmount()
+    })
+  })
+  describe('fetching the next page of notifications', () => {
+    it('fetches the next page of notifications', async () => {
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      expect(showMoreButton).toBeDefined()
+
+      await showMoreButton!.trigger('click')
+      await flushPromises()
+
+      expect(mocks.listNotifications).toHaveBeenNthCalledWith(2, {
+        is_dismissed: false,
+        page_size: 20,
+        page: 2,
+      })
+
+      expect(wrapper.findAll('article')).toHaveLength(25)
+
+      wrapper.unmount()
+    })
+
+    it('preserves previously loaded notifications when fetching the next page', async () => {
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      await showMoreButton!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('Notification 1')
+      expect(wrapper.text()).toContain('Notification 20')
+      expect(wrapper.text()).toContain('Notification 21')
+      expect(wrapper.text()).toContain('Notification 25')
+
+      wrapper.unmount()
+    })
+
+    it('does not fetch the next page when all notifications have been loaded', async () => {
+      const notifications = Array.from({ length: 20 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications.mockResolvedValue(createApiResponse(notifications, 20))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      expect(wrapper.findAll('button').some((button) => button.text() === 'Show more')).toBe(false)
+
+      expect(mocks.listNotifications).toHaveBeenCalledTimes(1)
+
+      wrapper.unmount()
+    })
+
+    it('preserves loaded notifications when a new MQTT notification arrives on page 2', async () => {
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+      await connectMqtt()
+
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      await showMoreButton!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.findAll('article')).toHaveLength(25)
+
+      await publishNotification(
+        createNotification({
+          id: 100,
+          title: 'Newest notification',
+          created: '2026-10-27T12:00:00Z',
+        }),
+      )
+
+      expect(wrapper.findAll('article')).toHaveLength(26)
+      expect(wrapper.text()).toContain('Newest notification')
+      expect(wrapper.text()).toContain('Notification 25')
+
+      wrapper.unmount()
+    })
+    it('scrolls to the first notification on the next page', async () => {
+      const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+      const notifications = Array.from({ length: 25 }, (_, index) =>
+        createNotification({
+          id: index + 1,
+          title: `Notification ${index + 1}`,
+        }),
+      )
+
+      mocks.listNotifications
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(0, 20), 25))
+        .mockResolvedValueOnce(createApiResponse(notifications.slice(20), 25))
+
+      const wrapper = mountComponent()
+
+      await flushPromises()
+
+      const firstNextPageNotification = wrapper.find('[data-notification-id="21"]')
+      expect(firstNextPageNotification.exists()).toBe(false)
+
+      const showMoreButton = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Show more')
+
+      expect(showMoreButton).toBeDefined()
+
+      await showMoreButton!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-notification-id="21"]').exists()).toBe(true)
+
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'start',
+      })
 
       wrapper.unmount()
     })
